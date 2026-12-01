@@ -25,6 +25,17 @@ export default async function handler(req: IncomingMessage & { body?: any }, res
   }
   const abort = new AbortController();
   res.on('close', () => abort.abort());
+  res.writeHead(200, {
+    'Content-Type': 'application/x-ndjson',
+    'Cache-Control': 'no-store, no-transform',
+  });
+  function event(data: { stage?: string; error?: string }) {
+    if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(data) + '\n');
+  }
+  event({ stage: 'Request received · connecting to the GPU' });
+  const waiting = setTimeout(() => {
+    event({ stage: 'Waiting for the GPU · startup after idle can take over a minute' });
+  }, 8000);
   try {
     const reply = await fetch(
       'https://leigh-atkins1--sofapaint-review-trace-review-api.us-east.modal.run/trace',
@@ -38,14 +49,12 @@ export default async function handler(req: IncomingMessage & { body?: any }, res
         signal: abort.signal,
       }
     );
+    clearTimeout(waiting);
     if (!reply.ok || !reply.body) {
-      res.writeHead(502).end('Prediction service unavailable');
+      event({ error: 'GPU service unavailable (HTTP ' + reply.status + '). Try Auto Lines again.' });
+      res.end();
       return;
     }
-    res.writeHead(200, {
-      'Content-Type': 'application/x-ndjson',
-      'Cache-Control': 'no-store, no-transform',
-    });
     const reader = reply.body.getReader();
     while (true) {
       const { value, done } = await reader.read();
@@ -54,7 +63,9 @@ export default async function handler(req: IncomingMessage & { body?: any }, res
     }
     res.end();
   } catch {
-    if (!res.headersSent) res.writeHead(502);
+    event({ error: 'The GPU connection closed before prediction finished. Try Auto Lines again.' });
     res.end();
+  } finally {
+    clearTimeout(waiting);
   }
 }
