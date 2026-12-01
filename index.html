@@ -1883,9 +1883,7 @@
 
       /* Enhanced arrow button styling */
       #startArrow.active,
-      #endArrow.active,
-      #arrowStartBtn.active,
-      #arrowEndBtn.active {
+      #endArrow.active {
         background: linear-gradient(135deg, #3b82f6, #2563eb) !important;
         color: white !important;
         transform: scale(1.05) !important;
@@ -1895,9 +1893,7 @@
       }
 
       #startArrow.active:hover,
-      #endArrow.active:hover,
-      #arrowStartBtn.active:hover,
-      #arrowEndBtn.active:hover {
+      #endArrow.active:hover {
         background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
         transform: scale(1.08) !important;
         box-shadow: 0 6px 16px rgba(59, 130, 246, 0.5) !important;
@@ -1905,9 +1901,7 @@
 
       /* Arrow button transitions */
       #startArrow,
-      #endArrow,
-      #arrowStartBtn,
-      #arrowEndBtn {
+      #endArrow {
         transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
       }
 
@@ -4115,7 +4109,7 @@
                 title="Decrease tag size"
                 aria-label="Decrease tag size"
               >−</button>
-              <span id="quickTagSizeValue" data-quick-mirror-bound="true">20</span>
+              <span id="quickTagSizeValue">20</span>
               <button
                 id="quickTagIncrease"
                 type="button"

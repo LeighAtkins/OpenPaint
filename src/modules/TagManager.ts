@@ -14,7 +14,7 @@ export class TagManager {
     this.metadataManager = metadataManager;
     this._renderTargetCanvas = null; // Override target for off-canvas rendering (e.g. compare)
     this.tagObjects = new Map(); // Map<viewId::strokeLabel, fabricObject>
-    this.tagSize = 34; // Default tag font size
+    this.tagSize = 20;
     this.tagShape = 'square'; // 'square' or 'circle'
     this.tagMode = 'letters+numbers'; // 'letters' or 'letters+numbers'
     this.tagBackgroundStyle = 'solid'; // 'solid', 'no-fill', 'clear-black', 'clear-color', 'clear-white', 'frosted'
@@ -685,7 +685,7 @@ export class TagManager {
       ? scopeStyle.connectorDash
       : [5, 4];
     return {
-      tagSize: this.getTagSizeFromMetadata(imageLabel),
+      tagSize: this.getTagSizeFromMetadata(),
       tagShape,
       backgroundStyle,
       palette: {
@@ -2033,7 +2033,7 @@ export class TagManager {
       currentTagSizeEl.textContent = requestedSize;
     }
 
-    this.persistTagSizeToMetadata(requestedSize, currentViewId);
+    this.persistTagSizeToMetadata(requestedSize);
 
     canvas.renderAll();
   }
@@ -2044,39 +2044,17 @@ export class TagManager {
     return Math.max(this.tagSizeMin, Math.min(this.tagSizeMax, Math.round(num)));
   }
 
-  getTagSizeScopeKey(imageLabel) {
-    const currentViewId =
-      window.currentImageLabel || window.app?.projectManager?.currentViewId || 'front';
-    const normalized = this.normalizeImageLabel(imageLabel || currentViewId || 'front');
-    return normalized || 'front';
-  }
-
-  getTagSizeFromMetadata(imageLabel) {
+  getTagSizeFromMetadata() {
     const metadata =
       window.app?.projectManager?.getProjectMetadata?.() || window.projectMetadata || {};
-    const scopedKey = this.getTagSizeScopeKey(imageLabel);
-    const scopedMap =
-      metadata?.tagSizeByView && typeof metadata.tagSizeByView === 'object'
-        ? metadata.tagSizeByView
-        : {};
-    const exactSize = scopedMap?.[scopedKey];
-    if (Number.isFinite(Number(exactSize))) {
-      return this.normalizeTagSize(exactSize);
-    }
-    const baseKey = this.getBaseScopeKey(scopedKey);
-    const baseSize = baseKey && baseKey !== scopedKey ? scopedMap?.[baseKey] : null;
-    if (Number.isFinite(Number(baseSize))) {
-      return this.normalizeTagSize(baseSize);
-    }
-    const scopedSize = scopedMap?.[scopedKey];
-    if (Number.isFinite(Number(scopedSize))) {
-      return this.normalizeTagSize(scopedSize);
-    }
-    return this.normalizeTagSize(metadata?.tagSize ?? 20);
+    const saved = window.localStorage.getItem('openpaint.tagSize');
+    // Older projects recorded edits by view without a modification timestamp.
+    const legacySize = Object.values(metadata.tagSizeByView || {}).at(-1);
+    return this.normalizeTagSize(saved ?? legacySize ?? metadata.tagSize ?? 20);
   }
 
   syncTagSizeFromMetadata(imageLabel) {
-    this.tagSize = this.getTagSizeFromMetadata(imageLabel);
+    this.tagSize = this.getTagSizeFromMetadata();
     const scopeStyle = this.getTagScopeStyle(imageLabel);
     this.tagShape = scopeStyle.tagShape === 'circle' ? 'circle' : 'square';
     this.tagBackgroundStyle =
@@ -2092,30 +2070,15 @@ export class TagManager {
     }
   }
 
-  persistTagSizeToMetadata(size, imageLabel) {
-    const normalized = this.normalizeTagSize(size);
-    const scopedKey = this.getTagSizeScopeKey(imageLabel);
-    const metadata =
-      window.app?.projectManager?.getProjectMetadata?.() || window.projectMetadata || {};
-    const scopedMap =
-      metadata?.tagSizeByView && typeof metadata.tagSizeByView === 'object'
-        ? { ...metadata.tagSizeByView }
-        : {};
-    if (scopedKey) {
-      scopedMap[scopedKey] = normalized;
-    }
-    this.persistTagScopeStyle(imageLabel, { tagSize: normalized });
-
+  persistTagSizeToMetadata(size) {
+    const tagSize = this.normalizeTagSize(size);
+    window.localStorage.setItem('openpaint.tagSize', String(tagSize));
+    const update = { tagSize, tagSizeByView: {} };
     if (window.app?.projectManager?.setProjectMetadata) {
-      window.app.projectManager.setProjectMetadata({
-        tagSizeByView: scopedMap,
-      });
-      return;
+      window.app.projectManager.setProjectMetadata(update);
+    } else {
+      window.projectMetadata = { ...window.projectMetadata, ...update };
     }
-    window.projectMetadata = {
-      ...(window.projectMetadata || {}),
-      tagSizeByView: scopedMap,
-    };
   }
 
   // Set the background style for all tags

@@ -2941,7 +2941,7 @@ export class App {
                   <button type="button" data-scope="image" aria-pressed="false">This view</button>
                   <button type="button" data-scope="project" aria-pressed="false">Project</button>
                 </div>
-                <span id="lineStyleScopeNote" class="line-style-scope-note">Applies to new lines — select a line to edit it</span>
+                <span id="lineStyleScopeNote" class="line-style-scope-note">New lines</span>
               </div>
             </div>
           </div>
@@ -3494,7 +3494,7 @@ export class App {
           previewCanvas = new fabricLib.StaticCanvas(previewCanvasElement, {
             selection: false,
             renderOnAddRemove: false,
-            enableRetinaScaling: false,
+            enableRetinaScaling: true,
           });
           previewCanvas.setDimensions({ width: cssWidth, height: PREVIEW_HEIGHT });
           const midY = Math.round(PREVIEW_HEIGHT / 2);
@@ -3637,13 +3637,13 @@ export class App {
         });
         if (scopeNote) {
           if (lineStyleScope === 'image') {
-            scopeNote.textContent = 'Updates all lines on this view + new lines';
+            scopeNote.textContent = 'All lines in this view';
           } else if (lineStyleScope === 'project') {
-            scopeNote.textContent = 'Updates all lines across every view';
+            scopeNote.textContent = 'All lines in every view';
           } else if (selectedCount > 0) {
-            scopeNote.textContent = `Updating ${selectedCount} selected + new lines`;
+            scopeNote.textContent = `${selectedCount} selected + new lines`;
           } else {
-            scopeNote.textContent = 'Applies to new lines — select a line to edit it';
+            scopeNote.textContent = 'New lines';
           }
         }
       };

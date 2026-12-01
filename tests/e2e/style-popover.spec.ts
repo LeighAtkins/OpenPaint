@@ -1,13 +1,13 @@
 import { test, expect, resizeViewport, uploadTestImage, selectTool, drawLine } from './fixtures';
 
 test.describe('Style popover cleanup', () => {
-  test('keeps Style open and keyboard focus on the palette switch while cycling', async ({
+  test('switches toolbar palettes with Style closed', async ({
     appPage: page,
   }) => {
     const styleBtn = page.locator('#lineStylePopoverBtn');
     const panel = page.locator('#lineStylePopoverPanel');
-    const palette = panel.locator('[data-palette-toggle]');
-    await styleBtn.click();
+    const palette = page.locator('#tbLeft [data-palette-toggle]');
+
     const appFont = await page.locator('body').evaluate(body => getComputedStyle(body).fontFamily);
     await expect(palette).toHaveCSS('font-family', appFont);
     await expect(panel.locator('#lineStylePatternSelect')).toHaveCSS('font-family', appFont);
@@ -17,11 +17,11 @@ test.describe('Style popover cleanup', () => {
 
     await expect(palette).toHaveText('Classic');
     await palette.click();
-    await expect(styleBtn).toHaveAttribute('aria-expanded', 'true');
-    await expect(panel.getByRole('button', { name: 'Pastel Blue', exact: true })).toBeVisible();
+    await expect(styleBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('button', { name: 'Pastel Blue', exact: true })).toBeVisible();
     await expect(palette).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(panel.getByRole('button', { name: 'Fluro Blue', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fluro Blue', exact: true })).toBeVisible();
     await page.keyboard.press('Space');
     await expect(palette).toHaveText('Classic');
     await expect(palette).toBeFocused();
@@ -57,7 +57,7 @@ test.describe('Style popover cleanup', () => {
     // Open via click and inspect default state (no selection)
     await styleBtn.click();
     await expect(panel).toHaveClass(/open/);
-    await expect(scopeNote).toContainText('Applies to new lines');
+    await expect(scopeNote).toContainText('New lines');
 
     for (const arrowId of ['arrowStartBtn', 'arrowEndBtn']) {
       const arrowButton = panel.locator(`#${arrowId}`);
@@ -74,13 +74,13 @@ test.describe('Style popover cleanup', () => {
     await expect(page.locator('#elementsControls #openMeasurementRelationsBtn')).toHaveCount(1);
 
     // Select White swatch -> preview mat switches to dark for high contrast
-    const whiteSwatch = panel.locator('.color-swatches button[data-color="#ffffff"]');
+    const whiteSwatch = page.locator('#tbLeft .color-swatches button[data-color="#ffffff"]');
     await whiteSwatch.click();
     await expect(previewWrap).toHaveAttribute('data-mat', 'dark');
     await expect(previewMeta).toContainText('px');
 
     // Select Blue swatch -> preview mat switches to light
-    const blueSwatch = panel.locator('.color-swatches button[data-color="#3b82f6"]');
+    const blueSwatch = page.locator('#tbLeft .color-swatches button[data-color="#3b82f6"]');
     await blueSwatch.click();
     await expect(previewWrap).toHaveAttribute('data-mat', 'light');
 
@@ -138,7 +138,7 @@ test.describe('Style popover cleanup', () => {
 
     await styleBtn.click();
     await expect(panel).toHaveClass(/open/);
-    await expect(scopeNote).toContainText('Updating 1 selected');
+    await expect(scopeNote).toContainText('1 selected');
 
     // Narrow viewport check: stays inside viewport with no horizontal overflow
     await resizeViewport(page, 390, 844);

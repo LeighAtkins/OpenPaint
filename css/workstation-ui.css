@@ -1357,15 +1357,6 @@
   overflow-y: auto;
 }
 
-#lineStylePopoverPanel.unified-appearance-popover::before {
-  content: 'Appearance';
-  display: block;
-  margin-bottom: 8px;
-  color: #172033;
-  font-size: 13px;
-  font-weight: 750;
-}
-
 #lineStylePopoverPanel.unified-appearance-popover > .elements-appearance-body {
   padding: 0;
   border-top: 0;

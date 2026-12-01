@@ -102,15 +102,11 @@ function mountStrokeControls() {
     '#lineStylePopoverPanel .elements-appearance-body, #elementsAppearance .elements-appearance-body'
   );
   if (!body) return;
-  const section = document.createElement('div');
-  section.className = 'workspace-stroke-controls';
-  section.innerHTML = '<div class="elements-appearance-section-title">Color</div>';
-  body.prepend(section);
   const swatches = document.querySelector<HTMLElement>('#tbLeft .color-swatches');
   if (swatches) {
     swatches.setAttribute('role', 'group');
     swatches.setAttribute('aria-label', 'Annotation color');
-    section.appendChild(swatches);
+    document.getElementById('lineStylePopoverWrap')?.prepend(swatches);
   }
 
   // Keep the live specimen preview at the very top of the Style panel so color,
@@ -138,7 +134,7 @@ function mountStrokeControls() {
     label.className = 'workspace-line-width';
     label.textContent = 'Arrowheads';
     row.append(label, arrows);
-    section.appendChild(row);
+    body.prepend(row);
   }
 
   // Group Tag, Label & Connector controls into a separated progressive-disclosure
@@ -152,7 +148,7 @@ function mountStrokeControls() {
     const summary = document.createElement('summary');
     summary.className = 'style-disclosure-summary';
     summary.innerHTML =
-      '<span class="style-disclosure-title">Tags, labels &amp; connectors</span><span id="styleTagDisclosureMeta" class="style-disclosure-meta">20 px · Solid</span><svg class="style-disclosure-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+      '<span class="style-disclosure-title">Tags &amp; connectors</span><span id="styleTagDisclosureMeta" class="style-disclosure-meta">20 px · Solid</span><svg class="style-disclosure-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
 
     const content = document.createElement('div');
     content.className = 'style-disclosure-body';

@@ -192,6 +192,25 @@ test.describe('Mini-stepper image selection sync', () => {
     }
   });
 
+  test('tag size follows the last edit across photos and reload', async ({ appPage: page }) => {
+    const views = await loadMultiImageProject(page);
+    const size = page.locator('#quickTagSizeValue');
+    if (!(await size.isVisible())) await page.locator('#toggleStrokePanel').click();
+    const initial = Number(await size.textContent());
+    await page.locator('#quickTagIncrease').click();
+    const expected = String(initial + 2);
+    await expect(size).toHaveText(expected);
+    for (const view of [views[1], views[0]]) {
+      await page.evaluate(label => window.app!.projectManager.switchView(label), view);
+      await expect(size).toHaveText(expected);
+      const renderedSize = await page.evaluate(label =>
+        window.app!.tagManager.getResolvedTagStyle('A', label, {}).tagSize, view);
+      expect(renderedSize).toBe(Number(expected));
+    }
+    await page.reload();
+    await expect(size).toHaveText(expected);
+  });
+
   test('programmatic switchView updates the active pill', async ({ appPage: page }) => {
     const labels = await loadMultiImageProject(page);
 

@@ -14,8 +14,8 @@
 #lineStylePopoverPanel.unified-appearance-popover { overflow:auto; overscroll-behavior:contain; box-sizing:border-box; }
 .workspace-style-header, .workspace-inline-arrows { display:flex; align-items:center; gap:6px; }
 .workspace-style-header button:last-child { margin-left:auto; }
-#lineStylePopoverPanel .color-swatches { display:flex; flex-wrap:wrap; gap:4px; }
-#lineStylePopoverPanel .color-swatches [data-color] { width:20px; height:20px; border:1px solid #94a3b8; border-radius:4px; }
+#lineStylePopoverWrap .color-swatches { display:flex; flex-wrap:wrap; gap:4px; }
+#lineStylePopoverWrap .color-swatches [data-color] { width:20px; height:20px; border:1px solid #94a3b8; border-radius:4px; }
 #lineStylePopoverPanel #lineStylePreviewWrap { position:relative; height:48px; overflow:hidden; }
 #lineStylePopoverPanel #lineStylePreviewWrap[data-mat=dark] { background:#334155; color:white; }
 #lineStylePopoverPanel .line-style-preview-meta { position:absolute; bottom:0; right:3px; font-size:10px; }
@@ -35,3 +35,7 @@
 body.zipper-style-active #lineStylePopoverPanel #lineStylePreviewWrap { height:28px; }
 #lineStylePopoverPanel #lineStyleQuickArrowButtons button { display:inline-flex; }
 #lineStylePopoverPanel #lineStyleQuickArrowButtons[hidden] { display:none; }
+
+#lineStyleQuickArrowButtons .tbtn { transform:none; box-shadow:none; }
+#lineStyleQuickArrowButtons .tbtn.active { background:#2563eb; color:white; }
+#lineStyleQuickArrowButtons svg { width:24px; height:24px; flex:none; }
