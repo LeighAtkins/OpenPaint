@@ -36,6 +36,14 @@ const examples = [
   ['bolster', 'Bolster', 'cushion', '/cw-svgs/CC-BOL/cushion.svg'],
 ];
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+type Example = { id: string; name: string; view: string; reference?: string; src: string };
+const studio: Example[] = examples.map(([id, name, view, reference]) => ({
+  id: id!,
+  name: name!,
+  view: view!,
+  reference,
+  src: '/auto-lines-examples/' + id + '.webp',
+}));
 const svg = document.querySelector<SVGSVGElement>('#ink')!,
   ns = svg.namespaceURI;
 const photo = el<HTMLImageElement>('photo'),
@@ -44,12 +52,12 @@ const run = el<HTMLButtonElement>('run'),
   remove = el<HTMLButtonElement>('remove'),
   undo = el<HTMLButtonElement>('undo'),
   download = el<HTMLButtonElement>('download');
-let current = 0,
+let current: Example = studio[0]!,
   selected = -1,
   busy = false,
   work: Work,
   history: Work[] = [];
-const key = () => 'sofapaint.review.v1.' + examples[current]![0];
+const key = () => 'sofapaint.review.v1.' + current.id;
 function persist() {
   try {
     localStorage.setItem(key(), JSON.stringify(work));
@@ -240,11 +248,13 @@ function reference() {
         ? guideUrl(m)
         : guideSelect.value === 'fit'
           ? references[work.reviewGuide || '']?.[1]
-          : examples[current]![3]!;
+          : current.reference;
   const viewer = el('guide');
   viewer.replaceChildren();
   if (!url) {
-    viewer.textContent = 'No guide file was returned.';
+    viewer.textContent = work.ran
+      ? 'No supported guide fit for this photo.'
+      : 'The guide appears after Auto Lines runs.';
     return;
   }
   if (guideSelect.value === 'matched' && m?.path.toLowerCase().endsWith('.pdf')) {
@@ -263,7 +273,10 @@ function reference() {
   }
 }
 function guideOptions() {
-  guideSelect.replaceChildren(new Option('Example SVG', 'example'));
+  guideSelect.replaceChildren();
+  if (current.reference) guideSelect.add(new Option('Example SVG', 'example'));
+  else if (!work.reviewGuide)
+    guideSelect.add(new Option(work.ran ? 'No guide fit' : 'Awaiting fit', 'example'));
   const fit = references[work.reviewGuide || ''];
   if (fit) {
     guideSelect.add(new Option(fit[0], 'fit'));
@@ -274,12 +287,14 @@ function guideOptions() {
   }
   reference();
 }
-function openExample(i: number) {
+function openExample(example: Example) {
   if (busy) return;
   stopPlayback();
   frames = [];
   replay.hidden = true;
-  current = i;
+  if (current.src.startsWith('blob:') && current.src !== example.src)
+    URL.revokeObjectURL(current.src);
+  current = example;
   history = [];
   selected = -1;
   work = { lines: [], original: [], ran: false };
@@ -287,10 +302,9 @@ function openExample(i: number) {
     const saved = JSON.parse(localStorage.getItem(key()) || 'null');
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) work = saved;
   } catch {}
-  const [id, name] = examples[i]!;
-  photo.src = '/auto-lines-examples/' + id + '.webp';
-  photo.alt = name!;
-  el('name').textContent = name!;
+  photo.src = example.src;
+  photo.alt = example.name;
+  el('name').textContent = example.name;
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
@@ -298,7 +312,7 @@ function openExample(i: number) {
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
-    b.setAttribute('aria-pressed', String(i === j))
+    b.setAttribute('aria-pressed', String(example.id === studio[j]?.id))
   );
   render();
   guideOptions();
@@ -311,7 +325,9 @@ examples.forEach(([id, title], i) => {
   img.alt = '';
   span.textContent = title!;
   btn.append(img, span);
-  btn.onclick = () => openExample(i);
+  btn.onclick = () => {
+    if (!loadingCustomer) openExample(studio[i]!);
+  };
   el('examples').append(btn);
 });
 guideSelect.onchange = reference;
@@ -411,9 +427,9 @@ download.onclick = () => {
       [
         JSON.stringify(
           {
-            example: examples[current]![0],
-            view: examples[current]![2],
-            reference: examples[current]![3],
+            example: current.id,
+            view: current.view,
+            reference: current.reference ?? references[work.reviewGuide || '']?.[1] ?? null,
             coordinateSpace: '1000 x 1000 image coordinates',
             ...work,
             removed: work.original
@@ -429,17 +445,19 @@ download.onclick = () => {
   );
   const a = document.createElement('a');
   a.href = url;
-  a.download = examples[current]![0] + '-corrections.json';
+  a.download = current.id + '-corrections.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 run.onclick = async () => {
   if (
     busy ||
+    loadingCustomer ||
     (work.ran && !confirm('Replace this drawing with a fresh prediction? You can undo this.'))
   )
     return;
   busy = true;
+  pickerControls();
   stopPlayback();
   const id = playbackId;
   replay.hidden = true;
@@ -463,7 +481,7 @@ run.onclick = async () => {
     });
     const data = await tracePrediction(
       imageData,
-      { viewOverride: examples[current]![2], fitReviewGuide: true },
+      { viewOverride: current.view, fitReviewGuide: true },
       event => {
         showStage(stages, event);
         el('status').textContent = event.stage;
@@ -503,6 +521,7 @@ run.onclick = async () => {
     busy = false;
     run.disabled = false;
     for (const b of el('examples').querySelectorAll('button')) b.disabled = false;
+    pickerControls();
     render();
     if (finished) {
       replay.hidden = !frames.length;
@@ -510,4 +529,120 @@ run.onclick = async () => {
     } else stopPlayback();
   }
 };
-openExample(0);
+
+type CustomerPool = Record<string, string[]>;
+const category = el<HTMLSelectElement>('customer-category');
+const randomPhoto = el<HTMLButtonElement>('random-photo');
+const previousPhoto = el<HTMLButtonElement>('previous-photo');
+const pickerInfo = el('picker-info');
+const drawHistory: string[] = [];
+const seenByCategory = new Map<string, Set<string>>();
+let customerPool: CustomerPool | undefined;
+let loadingCustomer = false;
+
+function pickerControls() {
+  const locked = busy || loadingCustomer;
+  run.disabled = randomPhoto.disabled = category.disabled = locked;
+  previousPhoto.disabled = locked || !drawHistory.length;
+}
+
+async function requestCustomer(url: string, options?: RequestInit) {
+  const res = await fetch(url, { cache: 'no-store', ...options });
+  if (res.status === 403) throw Error('Open your customer review link to load these photos.');
+  if (!res.ok) throw Error('Customer photos are unavailable. Try again shortly.');
+  return res;
+}
+
+function poolForCategory() {
+  if (!customerPool) return [];
+  return category.value === 'all'
+    ? Object.values(customerPool).flat()
+    : customerPool[category.value] || [];
+}
+
+function showPoolCount() {
+  if (customerPool) pickerInfo.textContent = poolForCategory().length + ' customer photos';
+}
+
+async function drawCustomer(previous: boolean) {
+  if (busy || loadingCustomer) return;
+  loadingCustomer = true;
+  pickerControls();
+  pickerInfo.textContent = 'Loading photo…';
+  let predict = false;
+  let pendingUrl: string | undefined;
+  try {
+    customerPool ??= (await (await requestCustomer('/api/customer-review')).json()) as CustomerPool;
+    const pool = poolForCategory();
+    const seen = seenByCategory.get(category.value) ?? new Set<string>();
+    let available = pool.filter(id => !seen.has(id));
+    const newCycle = available.length === 0;
+    if (newCycle) available = pool;
+    if (available.length > 1) available = available.filter(id => 'customer-' + id !== current.id);
+    const id = previous
+      ? drawHistory.at(-1)
+      : available[Math.floor(Math.random() * available.length)];
+    const view = Object.keys(customerPool).find(view => customerPool![view]!.includes(id!));
+    if (!id || !view) throw Error('No photos available in this category.');
+    const response = await requestCustomer('/api/customer-review?id=' + encodeURIComponent(id));
+    pendingUrl = URL.createObjectURL(await response.blob());
+    const img = new Image();
+    img.src = pendingUrl;
+    await img.decode();
+    if (previous) drawHistory.pop();
+    else {
+      if (current.id.startsWith('customer-'))
+        drawHistory.push(current.id.slice('customer-'.length));
+      if (newCycle) seen.clear();
+      seen.add(id);
+      seenByCategory.set(category.value, seen);
+    }
+    const viewName =
+      Array.from(category.options).find(option => option.value === view)?.text ?? view;
+    openExample({
+      id: 'customer-' + id,
+      name: viewName + ' · Customer photo ' + id.slice(1),
+      view,
+      src: pendingUrl,
+    });
+    pendingUrl = undefined;
+    showPoolCount();
+    predict = !previous && !work.ran;
+  } catch (error) {
+    pickerInfo.textContent = error instanceof Error ? error.message : 'Could not load this photo.';
+  } finally {
+    if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+    loadingCustomer = false;
+    pickerControls();
+  }
+  if (predict) run.click();
+}
+
+category.onchange = showPoolCount;
+randomPhoto.onclick = () => void drawCustomer(false);
+previousPhoto.onclick = () => void drawCustomer(true);
+openExample(studio[0]!);
+
+async function activateCustomerReview(invite: string) {
+  loadingCustomer = true;
+  pickerControls();
+  try {
+    await requestCustomer('/api/customer-review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invite }),
+    });
+    customerPool = await (await requestCustomer('/api/customer-review')).json();
+    showPoolCount();
+  } catch (error) {
+    pickerInfo.textContent = error instanceof Error ? error.message : 'Could not open the review.';
+  } finally {
+    loadingCustomer = false;
+    pickerControls();
+  }
+}
+const invite = new URLSearchParams(location.hash.slice(1)).get('customer-review');
+if (invite) {
+  window.history.replaceState(null, '', location.pathname + location.search);
+  void activateCustomerReview(invite);
+}

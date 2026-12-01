@@ -9,6 +9,19 @@
     <header><a href="/">SofaPaint</a><span>/</span> Auto Lines examples</header>
     <main>
       <h1>Try Auto Lines</h1>
+      <section class="customer-picker" aria-label="Customer photo picker">
+        <label for="customer-category">Customer photos</label>
+        <select id="customer-category">
+          <option value="all">All views</option>
+          <option value="front_standard">Front</option>
+          <option value="side">Side</option>
+          <option value="back">Back</option>
+          <option value="cushion">Cushion</option>
+        </select>
+        <button id="random-photo" type="button">Random photo</button>
+        <button id="previous-photo" type="button" disabled>Previous photo</button>
+        <span id="picker-info" role="status"></span>
+      </section>
       <nav id="examples" aria-label="Studio examples"></nav>
       <section class="actions">
         <h2 id="name"></h2>

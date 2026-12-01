@@ -100,6 +100,24 @@ nav span {
   background: #14695e;
   color: white;
 }
+.customer-picker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 18px;
+}
+.customer-picker label {
+  font-weight: 650;
+}
+#random-photo {
+  background: #14695e;
+  color: white;
+}
+#picker-info {
+  font-size: 13px;
+  color: #536364;
+}
 .compare {
   display: grid;
   grid-template-columns: 1.2fr 1fr;
