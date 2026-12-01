@@ -1,9 +1,16 @@
 import './styles/auto-lines-examples.css';
 import { guideUrl, showStage, tracePrediction } from './modules/ui/auto-lines-trace';
+import type { TraceEvent } from './modules/ui/auto-lines-trace';
 import type { MatchedTemplate } from './modules/ui/local-line-predict';
 
 type Pt = [number, number];
-type Line = { label: string; points: Pt[]; curve: boolean };
+type Line = {
+  label: string;
+  points: Pt[];
+  curve: boolean;
+  hiddenFrom?: number;
+  geometrySource?: string;
+};
 type Work = {
   lines: Line[];
   original: Line[];
@@ -62,7 +69,13 @@ function incoming(line: any): Line {
     ? line.curvePoints.map(([x, y]: Pt) => pt(x, y))
     : [pt(line.x1, line.y1), ...(curve ? [pt(line.mx, line.my)] : []), pt(line.x2, line.y2)];
   if (points.some(p => !p.every(Number.isFinite))) throw Error('Invalid coordinates in prediction');
-  return { label: line.label, points, curve: !!curve };
+  return {
+    label: line.label,
+    points,
+    curve: !!curve,
+    hiddenFrom: line.hiddenFrom,
+    geometrySource: line.geometrySource,
+  };
 }
 function route(line: Line) {
   const [a, b, c] = line.points;
@@ -83,14 +96,27 @@ function render() {
   el('labels').replaceChildren();
   const anchors: Pt[] = [];
   work.lines.forEach((line, i) => {
-    const color = selected === i ? '#b61a52' : '#006cda';
+    const split = line.hiddenFrom;
+    const color = selected === i ? '#b61a52' : split === undefined ? '#006cda' : '#08754f';
     draw('path', {
-      d: route(line),
+      class: 'measurement-route',
+      pathLength: 1,
+      d: split === undefined ? route(line) : 'M ' + line.points.slice(0, split + 1).join(' L '),
       fill: 'none',
       stroke: color,
       'stroke-width': 2,
       'vector-effect': 'non-scaling-stroke',
     });
+    if (split !== undefined)
+      draw('path', {
+        class: 'hidden-wrap',
+        d: 'M ' + line.points.slice(split).join(' L '),
+        fill: 'none',
+        stroke: color,
+        'stroke-width': 2,
+        'stroke-dasharray': '5 5',
+        'vector-effect': 'non-scaling-stroke',
+      });
     draw('path', {
       d: route(line),
       fill: 'none',
@@ -103,9 +129,11 @@ function render() {
     const first = line.points[0]!,
       last = line.points.at(-1)!;
     const mid: Pt =
-      line.points.length > 2
-        ? line.points[Math.floor(line.points.length / 2)]!
-        : [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2];
+      split !== undefined
+        ? line.points[Math.floor(split / 2)]!
+        : line.points.length > 2
+          ? line.points[Math.floor(line.points.length / 2)]!
+          : [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2];
     const anchor: Pt = [Math.min(965, mid[0] + 5), Math.max(25, mid[1] - 8)];
     while (anchors.some(([x, y]) => Math.abs(x - anchor[0]) < 36 && Math.abs(y - anchor[1]) < 28))
       anchor[1] += 28;
@@ -120,6 +148,7 @@ function render() {
     button.textContent = line.label;
     button.setAttribute('aria-pressed', String(i === selected));
     button.onclick = () => {
+      stopPlayback();
       selected = i;
       render();
     };
@@ -143,7 +172,67 @@ function render() {
   undo.disabled = !history.length || busy;
   download.disabled = !work.ran || busy;
   el<HTMLButtonElement>('reset').disabled = !work.ran || busy;
+  el('wrap-note').hidden = !work.lines.some(l => l.hiddenFrom !== undefined);
 }
+
+type Frame = Pick<TraceEvent, 'stage' | 'image' | 'region'>;
+let frames: Frame[] = [];
+let playbackId = 0;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const stageImage = el<HTMLImageElement>('stage-image');
+const caption = el('stage-caption');
+const replay = el<HTMLButtonElement>('replay');
+function stopPlayback() {
+  playbackId++;
+  el('board').classList.remove('playing');
+  stageImage.hidden = caption.hidden = true;
+}
+async function showFrame(frame: Frame, id: number) {
+  if (!frame.image || id !== playbackId) return;
+  const image = new Image();
+  image.src = frame.image;
+  try {
+    await image.decode();
+  } catch {
+    return;
+  }
+  if (id !== playbackId) return;
+  const [x, y, w, h] = frame.region || [0, 0, 1, 1];
+  Object.assign(stageImage.style, {
+    left: x * 100 + '%',
+    top: y * 100 + '%',
+    width: w * 100 + '%',
+    height: h * 100 + '%',
+  });
+  stageImage.src = image.src;
+  stageImage.hidden = caption.hidden = false;
+  el('board').classList.add('playing');
+  caption.textContent = frame.stage;
+  if (!reduced.matches) {
+    stageImage.animate([{ opacity: 0.15 }, { opacity: 1 }], { duration: 230 });
+    await new Promise(resolve => setTimeout(resolve, 600));
+  }
+}
+function revealDrawing() {
+  stopPlayback();
+  if (reduced.matches) return;
+  svg.querySelectorAll('.measurement-route').forEach((p, i) =>
+    p.animate(
+      [
+        { strokeDasharray: '1 1', strokeDashoffset: '1' },
+        { strokeDasharray: '1 1', strokeDashoffset: '0' },
+      ],
+      { duration: 650, delay: i * 45, fill: 'backwards', easing: 'ease-out' }
+    )
+  );
+}
+replay.onclick = async () => {
+  if (busy) return;
+  stopPlayback();
+  const id = playbackId;
+  for (const frame of frames) await showFrame(frame, id);
+  if (id === playbackId) revealDrawing();
+};
 function reference() {
   const m = work.matched,
     url =
@@ -187,6 +276,9 @@ function guideOptions() {
 }
 function openExample(i: number) {
   if (busy) return;
+  stopPlayback();
+  frames = [];
+  replay.hidden = true;
   current = i;
   history = [];
   selected = -1;
@@ -258,6 +350,12 @@ svg.onpointermove = e => {
       ? [clamp(p[0] + x - d.origin[0]), clamp(p[1] + y - d.origin[1])]
       : p
   );
+  const edited = work.lines[selected]!;
+  if (edited.hiddenFrom !== undefined) {
+    const last = edited.points.length - 1;
+    if (d.handle === last) edited.points[0] = [...edited.points[last]!];
+    else edited.points[last] = [...edited.points[0]!];
+  }
   render();
 };
 svg.onpointerup = svg.onpointercancel = e => {
@@ -275,6 +373,8 @@ remove.onclick = () => {
   persist();
 };
 undo.onclick = () => {
+  stopPlayback();
+  replay.hidden = true;
   const prev = history.pop();
   if (prev) {
     work = prev;
@@ -295,6 +395,8 @@ document.addEventListener('keydown', e => {
 el('reset').onclick = () => {
   if (busy || !work.ran) return;
   checkpoint();
+  stopPlayback();
+  replay.hidden = true;
   work = { ran: false, lines: [], original: [] };
   selected = -1;
   el('stages').replaceChildren();
@@ -338,6 +440,12 @@ run.onclick = async () => {
   )
     return;
   busy = true;
+  stopPlayback();
+  const id = playbackId;
+  replay.hidden = true;
+  frames = [];
+  let animation = Promise.resolve();
+  let finished = false;
   run.disabled = true;
   for (const b of el('examples').querySelectorAll('button')) b.disabled = true;
   render();
@@ -359,11 +467,22 @@ run.onclick = async () => {
       event => {
         showStage(stages, event);
         el('status').textContent = event.stage;
+        if (
+          event.image &&
+          !event.result &&
+          event.stage !== 'Sending photo to GPU' &&
+          (!event.stage.startsWith('Relative depth') || event.region)
+        ) {
+          const frame = { stage: event.stage, image: event.image, region: event.region };
+          frames.push(frame);
+          animation = animation.then(() => showFrame(frame, id));
+        }
       }
     );
     if (data.reviewGuide === undefined)
       throw Error('The updated GPU fitter is starting. Try again shortly.');
     const lines = (data.lines || []).map(incoming);
+    await animation;
     checkpoint();
     work = {
       ran: true,
@@ -377,6 +496,7 @@ run.onclick = async () => {
     guideOptions();
     persist();
     el('status').textContent = lines.length + ' editable lines.' + unresolvedStatus();
+    finished = true;
   } catch (error) {
     el('status').textContent = String(error);
   } finally {
@@ -384,6 +504,10 @@ run.onclick = async () => {
     run.disabled = false;
     for (const b of el('examples').querySelectorAll('button')) b.disabled = false;
     render();
+    if (finished) {
+      replay.hidden = !frames.length;
+      revealDrawing();
+    } else stopPlayback();
   }
 };
 openExample(0);

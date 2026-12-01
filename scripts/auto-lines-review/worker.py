@@ -74,7 +74,8 @@ class Review:
 
                     def show_depth(*args):
                         result = crop(*args)
-                        events.put(dict(stage="Relative depth · cropped frame", image=thumbnail(result[2])))
+                        x,y,cw,ch,w,h=result[1]
+                        events.put(dict(stage="Relative depth · cropped frame", image=thumbnail(result[2]), region=[x/w,y/h,cw/w,ch/h]))
                         return result
 
                     def overlay(lines):
@@ -90,7 +91,13 @@ class Review:
                                 control = 2 * mid - (a + b) / 2
                                 points = [(1-t)**2*a + 2*t*(1-t)*control + t*t*b for t in np.linspace(0, 1, 24)]
                             pixels = [(float(x)*img.width, float(y)*img.height) for x,y in points]
-                            pen.line(pixels, fill="#006cda", width=3)
+                            split=line.get("hiddenFrom")
+                            if split is None:
+                                pen.line(pixels, fill="#006cda", width=3)
+                            else:
+                                pen.line(pixels[:split+1],fill="#08754f",width=3)
+                                for k in range(split,len(pixels)-1,2):
+                                    pen.line(pixels[k:k+2],fill="#08754f",width=2)
                             pen.text(pixels[0], line["label"], stroke_width=1, stroke_fill="white", fill="black")
                         return thumbnail(np.asarray(img))
 

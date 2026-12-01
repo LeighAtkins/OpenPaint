@@ -3,6 +3,7 @@ export interface TraceEvent {
   stage: string;
   image?: string;
   detail?: string;
+  region?: [number, number, number, number];
   result?: LocalPredictResponse;
   error?: string;
 }

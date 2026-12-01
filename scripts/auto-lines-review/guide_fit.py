@@ -35,6 +35,9 @@ class Edges:
         self.size = np.array([rgb.shape[1], rgb.shape[0]])
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
         gray = cv2.GaussianBlur(gray, (3, 3), 0)
+        self.luma = gray.astype(np.float32)
+        corners = cv2.goodFeaturesToTrack(gray, 1200, 0.008, 3, blockSize=7)
+        self.corners = corners[:, 0] if corners is not None else np.empty((0, 2))
         detected = cv2.createLineSegmentDetector().detect(gray)[0]
         self.lines = [] if detected is None else detected.reshape(-1, 2, 2) / self.size
         edges = cv2.Canny(gray, 18, 55)
@@ -89,6 +92,123 @@ class Edges:
             if weight > score:
                 best, score = s, weight
         return best
+
+    def junction(self, point, radius):
+        for corner in self.corners:
+            if np.linalg.norm(corner - point * self.size) <= radius:
+                return corner / self.size
+        return point
+
+    def crease_ends(self, segment, radius):
+        """Place each tape end where its axis crosses a coherent crease."""
+        segment = np.asarray(segment) * self.size
+        axis = segment[1] - segment[0]
+        axis /= np.linalg.norm(axis)
+        normal = np.array([-axis[1], axis[0]])
+        shifts = np.arange(-radius, radius + 1)
+        result = []
+        for p in segment:
+            grid = (
+                p
+                + shifts[None, :, None] * axis
+                + np.arange(-3, 4)[:, None, None] * normal
+            )
+
+            def values(offset):
+                return cv2.remap(
+                    self.luma,
+                    (grid + offset * axis).astype(np.float32),
+                    None,
+                    cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+
+            strength = abs(values(2) - values(-2)).mean(axis=0)
+            idx = np.argmax(strength - 0.35 * np.abs(shifts))
+            if strength[idx] < 4:
+                return None
+            result.append((p + shifts[idx] * axis) / self.size)
+        return np.array(result)
+
+    def piping(self, seed, radius, inward=None):
+        """Trace a narrow crease or piping. A one-sided silhouette step has
+        little ridge response, even when it has the strongest gradient."""
+        seed = np.asarray(seed) * self.size
+        tangent = np.gradient(seed, axis=0)
+        normal = tangent[:, [1, 0]] * [-1, 1]
+        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 0.001)
+        if (
+            inward is not None
+            and np.mean(np.sum((inward * self.size - seed) * normal, axis=1)) < 0
+        ):
+            normal *= -1
+        shifts = np.arange(-radius, radius + 1)
+        probes = seed[:, None, :] + shifts[None, :, None] * normal[:, None, :]
+        sample = lambda offset: cv2.remap(
+            self.luma,
+            (probes + offset * normal[:, None, :]).astype(np.float32),
+            None,
+            cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+        middle = sample(0)
+        # Blurred highlights and shadows on piping persist at multiple scales.
+        ridge = np.zeros_like(middle)
+        for step in (2, 4):
+            left, right = sample(-step) - middle, sample(step) - middle
+            ridge += np.maximum(
+                np.minimum(left, right), np.minimum(-left, -right)
+            ).clip(0, 18)
+        # Following texture is expensive when the offset jumps between rows.
+        bias = 0 if inward is None else min(4, radius / 3)
+        costs = -np.minimum(12, ridge) + 0.13 * np.abs(shifts - bias)
+        penalty = 0.95 * np.abs(shifts[:, None] - shifts)
+        spacing = np.mean(np.linalg.norm(np.diff(seed, axis=0), axis=1))
+        penalty[
+            np.abs(shifts[:, None] - shifts) > max(1, int(np.ceil(0.45 * spacing)))
+        ] = 1e5
+        best = costs[0]
+        history = []
+        for row in costs[1:]:
+            total = best[:, None] + penalty
+            history.append(total.argmin(axis=0))
+            best = row + total.min(axis=0)
+        indices = [int(best.argmin())]
+        for parent in reversed(history):
+            indices.append(parent[indices[-1]])
+        indices = indices[::-1]
+        row = np.arange(len(indices))
+        if np.mean(ridge[row, indices] > 2) < 0.56:
+            return None
+        offset = cv2.GaussianBlur(
+            shifts[indices].astype(float).reshape(-1, 1), (1, 7), 1.5
+        ).ravel()
+        return (seed + offset[:, None] * normal) / self.size
+
+
+def seam_panel(edges, corners, radii):
+    """Trace the four seams, then meet neighboring traces at shared junctions."""
+    center = np.mean(corners, axis=0)
+    paths = []
+    for i, r in enumerate(radii):
+        seed = np.linspace(corners[i], corners[(i + 1) % 4], 80)
+        path = edges.piping(seed, max(4, round(r * min(edges.size))), inward=center)
+        if path is None:
+            return None
+        paths.append(path)
+    joints = []
+    for i, path in enumerate(paths):
+        prev = paths[i - 1]
+        # Use points just inside the rounded junction to estimate its crossing.
+        joint = intersection([prev[-17], prev[-6]], [path[5], path[16]])
+        if np.linalg.norm((joint - corners[i]) * edges.size) > 0.075 * min(edges.size):
+            return None
+        joints.append(edges.junction(joint, min(edges.size) * 0.009))
+    for i, path in enumerate(paths):
+        a, b = joints[i], joints[(i + 1) % 4]
+        t = ((path - a) @ (b - a)) / np.dot(b - a, b - a)
+        paths[i] = np.vstack((a, path[(t > 0.025) & (t < 0.975)], b))
+    return paths
 
 
 def frame_fit(guide, lines, edges):
@@ -197,6 +317,36 @@ def frame_fit(guide, lines, edges):
                 out["F3"] = cap
             if "F4" in out:
                 out["F1"] = [top[0], out["F4"][1]]
+        # The detector's quadrilateral is usually on the outer silhouette.
+        # Follow the inset piping and share each fitted junction between paths.
+        panel = seam_panel(edges, np.array([*top, bottom[1], bottom[0]]), [0.024] * 4)
+        if panel is None:
+            return {}
+        out["G1"], out["H1"], out["G2"], out["H2"] = (
+            panel[0],
+            panel[1],
+            panel[2][::-1],
+            panel[3][::-1],
+        )
+        if "F1" in out and "F3" in out:
+            a, b = out["F3"]
+            c, d = out["F4"][-1], out["F1"][0]
+            cap_panel = seam_panel(
+                edges,
+                np.array([a + 0.12 * (d - a), b + 0.12 * (c - b), c, d]),
+                [0.033, 0.032, 0.029, 0.032],
+            )
+        else:
+            cap_panel = None
+        for key in ("F3", "F4", "F1", "F2"):
+            out.pop(key, None)
+        if cap_panel is not None:
+            out["F3"], out["F4"], out["F1"], out["F2"] = (
+                cap_panel[0],
+                cap_panel[1],
+                cap_panel[2][::-1],
+                cap_panel[3][::-1],
+            )
         return out
 
     square = guide == "square-front"
@@ -252,11 +402,56 @@ def frame_fit(guide, lines, edges):
         seed = np.vstack([arc, np.linspace(arc[-1], front_joint, 35)[1:]])
         seam = edges.follow(seed, max(3, round(rx * edges.size[0] * 0.25)))
         if seam is not None:
+            # Refine against the narrow piping on the cap itself. A simple
+            # Canny distance also rewards the outer arm/background boundary.
+            seam = edges.piping(seed, max(4, round(rx * edges.size[0] * 0.36)))
+        if seam is not None:
+            seam[0] = edges.junction(seam[0], 0.018 * min(edges.size))
+            seam[-1] = edges.junction(seam[-1], 0.016 * min(edges.size))
             out["E1"] = seam
-            crown = seam[np.argmin(seam[:, 1])]
-            cross = np.array([[outer[0], cy], [front_joint[0], cy]])
-            out["C1"] = cross
-            out["C3"] = [crown, [crown[0], front_joint[1]]]
+            crossings = [
+                a + (b - a) * (cy - a[1]) / (b[1] - a[1])
+                for a, b in zip(seam, seam[1:])
+                if (a[1] < cy) != (b[1] < cy)
+            ]
+            if len(crossings) >= 2:
+                out["C1"] = [crossings[0], crossings[-1]]
+            if panel_edge is not None:
+                x = span[:, 0].mean()
+                hits = [
+                    a + (b - a) * (x - a[0]) / (b[0] - a[0])
+                    for a, b in zip(seam, seam[1:])
+                    if (a[0] < x) != (b[0] < x)
+                ]
+                if hits:
+                    crown = min(hits, key=lambda pt: pt[1])
+                    out["C3"] = [
+                        crown,
+                        intersection([crown, crown + [0, 0.2]], panel_edge),
+                    ]
+        for label in ("A1", "A2", "C2", "D"):
+            if label in out:
+                ends = edges.crease_ends(
+                    out[label], max(5, round(0.029 * min(edges.size)))
+                )
+                if ends is None:
+                    del out[label]
+                else:
+                    out[label] = ends
+        if "A2" in out:
+            a = min(out["A2"], key=lambda pt: np.linalg.norm(pt - front_joint))
+            observed = edges.closest(p["B1"], radius=0.032, angle=0.35)
+            b = intersection(observed, seat_front) if observed is not None else None
+            path = (
+                edges.follow(np.linspace(a, b, 42), 6)
+                if b is not None and np.linalg.norm(b - front_joint) < 0.055
+                else None
+            )
+            if path is not None:
+                path[0], path[-1] = a, b
+                out["B1"] = path
+            else:
+                out.pop("B1", None)
     return out
 
 
@@ -336,12 +531,23 @@ def cylinder(rgb, bbox, edges, mask):
         basis[0] *= -1
     if np.dot(other[0], far - near) < 0:
         other[0] *= -1
+    if np.dot(basis[1], other[1]) < 0:
+        other[1] *= -1
+    mid_basis = (basis + other) / 2
+    direction = np.linalg.solve(mid_basis.T, far - near)
+    phase = np.arctan2(direction[1], direction[0]) - np.pi / 2
+    theta = phase + np.linspace(0, 2 * np.pi, 33)
+    wrap = (near + far) / 2 + np.stack(
+        (np.cos(theta), np.sin(theta)), axis=1
+    ) @ mid_basis
+    wrap[-1] = wrap[0]
     return {
         k: np.array(v) / edges.size
         for k, v in {
             "A": [near - basis[0], near + basis[0]],
             "B": [near - basis[1], near + basis[1]],
             "C": [near + basis[0], far + other[0]],
+            "D": wrap,
         }.items()
     }
 
@@ -483,11 +689,12 @@ def fit_guide(rgb, result, guide, part_mask=None):
         if label not in paths:
             continue
         pts = np.asarray(paths[label])
+        wrap = guide == "bolster" and label == "D"
         if (
             not np.isfinite(pts).all()
             or pts.min() < 0
             or pts.max() > 1
-            or np.linalg.norm(pts[-1] - pts[0]) < 0.008
+            or (not wrap and np.linalg.norm(pts[-1] - pts[0]) < 0.008)
         ):
             continue
         a, b = pts[0], pts[-1]
@@ -499,7 +706,13 @@ def fit_guide(rgb, result, guide, part_mask=None):
             y2=float(b[1]),
             isCurve=len(pts) > 2,
         )
-        if len(pts) > 2:
+        if wrap:
+            line.update(
+                curvePoints=pts.tolist(),
+                hiddenFrom=16,
+                geometrySource="inferred cylinder wrap",
+            )
+        elif len(pts) > 2:
             pts = (
                 cv2.approxPolyDP(
                     np.float32(pts * edges.size), max(1, min(edges.size) * 0.003), False

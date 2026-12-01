@@ -24,19 +24,27 @@
       </section>
       <div class="compare">
         <section>
-          <h3>Drawing</h3>
+          <div class="guide-head">
+            <h3>Drawing</h3>
+            <button id="replay" hidden>Replay process</button>
+          </div>
           <div id="board">
             <img id="photo" alt="" /><svg
               id="ink"
               viewBox="0 0 1000 1000"
               preserveAspectRatio="none"
               aria-label="Editable measurement paths"
-            ></svg>
+            ></svg
+            ><img id="stage-image" alt="" hidden /><span id="stage-caption" hidden></span>
           </div>
           <p id="help">
             Run Auto Lines, then select a line. Drag its handles to correct it or remove it.
           </p>
           <div id="labels" aria-label="Select a measurement"></div>
+          <p id="wrap-note" hidden>
+            D wraps around the middle. The dashed half passes behind the bolster. Its length is
+            unverified.
+          </p>
         </section>
         <section>
           <div class="guide-head">
@@ -46,7 +54,6 @@
           <div id="guide"></div>
         </section>
       </div>
-
     </main>
     <script type="module" src="/src/auto-lines-examples.ts"></script>
   </body>

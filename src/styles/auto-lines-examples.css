@@ -185,3 +185,26 @@ nav span {
     width: 100%;
   }
 }
+#board.playing #ink {
+  opacity: 0;
+  pointer-events: none;
+}
+#stage-image {
+  position: absolute;
+  pointer-events: none;
+}
+#stage-caption {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 9px;
+  color: white;
+  background: #173833ed;
+  border-radius: 4px;
+  font-size: 13px;
+  pointer-events: none;
+}
+#wrap-note {
+  color: #205940;
+  font-size: 13px;
+}
