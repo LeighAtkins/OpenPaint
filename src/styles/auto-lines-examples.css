@@ -168,7 +168,7 @@ nav span {
   margin-top: 5px;
 }
 #ink text {
-  font: bold 14px system-ui;
+  font: bold 24px system-ui;
   paint-order: stroke;
   stroke: white;
   stroke-width: 3px;

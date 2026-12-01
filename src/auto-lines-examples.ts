@@ -4,13 +4,28 @@ import type { MatchedTemplate } from './modules/ui/local-line-predict';
 
 type Pt = [number, number];
 type Line = { label: string; points: Pt[]; curve: boolean };
-type Work = { lines: Line[]; original: Line[]; matched?: MatchedTemplate; ran: boolean };
+type Work = {
+  lines: Line[];
+  original: Line[];
+  matched?: MatchedTemplate;
+  ran: boolean;
+  reviewGuide?: string | null;
+  unresolved?: string[];
+};
+const references: Record<string, [string, string]> = {
+  'square-front': ['Square-arm front', '/auto-lines-examples/square-front.svg'],
+  'rolled-front': ['Rolled-arm front', '/auto-lines-examples/rolled-front.svg'],
+  'square-side': ['Square-arm high back · side', '/auto-lines-examples/square-side.svg'],
+  'square-back': ['Back panel', '/auto-lines-examples/square-back.svg'],
+  boxed: ['CC-BE · box cushion', '/cw-svgs/CC-BE/cushion.svg'],
+  bolster: ['CC-BOL · bolster', '/cw-svgs/CC-BOL/cushion.svg'],
+};
 const examples = [
   ['sage-track', 'Track-arm sofa', 'front_standard', '/auto-lines-examples/square-front.svg'],
   ['oat-roll', 'Rolled-arm loveseat', 'front_standard', '/auto-lines-examples/rolled-front.svg'],
-  ['rust-side', 'Armchair side', 'side', '/cw-svgs/CS1L-SA-HB/side.svg'],
+  ['rust-side', 'Armchair side', 'side', '/auto-lines-examples/square-side.svg'],
   ['indigo-back', 'Sofa back', 'back', '/auto-lines-examples/square-back.svg'],
-  ['box-seat', 'Box cushion', 'cushion', '/cw-svgs/CC-RT/cushion.svg'],
+  ['box-seat', 'Box cushion', 'cushion', '/cw-svgs/CC-BE/cushion.svg'],
   ['bolster', 'Bolster', 'cushion', '/cw-svgs/CC-BOL/cushion.svg'],
 ];
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -66,6 +81,7 @@ function draw(name: string, attrs: Record<string, string | number>) {
 function render() {
   svg.replaceChildren();
   el('labels').replaceChildren();
+  const anchors: Pt[] = [];
   work.lines.forEach((line, i) => {
     const color = selected === i ? '#b61a52' : '#006cda';
     draw('path', {
@@ -84,9 +100,19 @@ function render() {
       'data-line': i,
       cursor: 'move',
     });
+    const first = line.points[0]!,
+      last = line.points.at(-1)!;
+    const mid: Pt =
+      line.points.length > 2
+        ? line.points[Math.floor(line.points.length / 2)]!
+        : [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2];
+    const anchor: Pt = [Math.min(965, mid[0] + 5), Math.max(25, mid[1] - 8)];
+    while (anchors.some(([x, y]) => Math.abs(x - anchor[0]) < 36 && Math.abs(y - anchor[1]) < 28))
+      anchor[1] += 28;
+    anchors.push(anchor);
     const label = draw('text', {
-      x: line.points[0]![0] + 5,
-      y: line.points[0]![1] - 7,
+      x: anchor[0],
+      y: anchor[1],
       fill: color,
     });
     label.textContent = line.label;
@@ -120,7 +146,12 @@ function render() {
 }
 function reference() {
   const m = work.matched,
-    url = guideSelect.value === 'matched' ? guideUrl(m) : examples[current]![3]!;
+    url =
+      guideSelect.value === 'matched'
+        ? guideUrl(m)
+        : guideSelect.value === 'fit'
+          ? references[work.reviewGuide || '']?.[1]
+          : examples[current]![3]!;
   const viewer = el('guide');
   viewer.replaceChildren();
   if (!url) {
@@ -144,9 +175,13 @@ function reference() {
 }
 function guideOptions() {
   guideSelect.replaceChildren(new Option('Example SVG', 'example'));
+  const fit = references[work.reviewGuide || ''];
+  if (fit) {
+    guideSelect.add(new Option(fit[0], 'fit'));
+    guideSelect.value = 'fit';
+  }
   if (work.matched && guideUrl(work.matched)) {
-    guideSelect.add(new Option('Matched · ' + work.matched.modelCode, 'matched'));
-    if (!work.matched.path.toLowerCase().endsWith('.pdf')) guideSelect.value = 'matched';
+    guideSelect.add(new Option('Original model guess · ' + work.matched.modelCode, 'matched'));
   }
   reference();
 }
@@ -165,7 +200,11 @@ function openExample(i: number) {
   photo.alt = name!;
   el('name').textContent = name!;
   el('stages').replaceChildren();
-  el('status').textContent = work.ran ? 'Restored your drawing on this device.' : 'Ready';
+  el('status').textContent = !work.ran
+    ? 'Ready'
+    : work.reviewGuide === undefined
+      ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
+      : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
     b.setAttribute('aria-pressed', String(i === j))
   );
@@ -184,6 +223,10 @@ examples.forEach(([id, title], i) => {
   el('examples').append(btn);
 });
 guideSelect.onchange = reference;
+function unresolvedStatus() {
+  if (work.reviewGuide === null) return ' No supported guide fit.';
+  return work.unresolved?.length ? ' Unresolved: ' + work.unresolved.join(', ') + '.' : '';
+}
 function point(e: PointerEvent): Pt {
   const r = svg.getBoundingClientRect();
   return [((e.clientX - r.left) * 1000) / r.width, ((e.clientY - r.top) * 1000) / r.height];
@@ -238,6 +281,8 @@ undo.onclick = () => {
     selected = -1;
     render();
     guideOptions();
+    el('stages').replaceChildren();
+    el('status').textContent = work.ran ? 'Restored drawing.' + unresolvedStatus() : 'Ready';
     persist();
   }
 };
@@ -299,32 +344,39 @@ run.onclick = async () => {
   const stages = el('stages');
   stages.replaceChildren();
   try {
-    await photo.decode();
-    const c = document.createElement('canvas');
-    c.width = photo.naturalWidth;
-    c.height = photo.naturalHeight;
-    c.getContext('2d')!.drawImage(photo, 0, 0);
+    const source = await fetch(photo.src);
+    if (!source.ok) throw Error('Could not load the example photo.');
+    const blob = await source.blob();
+    const imageData = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(Error('Could not read the example photo.'));
+      reader.readAsDataURL(blob);
+    });
     const data = await tracePrediction(
-      c.toDataURL('image/jpeg', 0.92),
-      { viewOverride: examples[current]![2] },
+      imageData,
+      { viewOverride: examples[current]![2], fitReviewGuide: true },
       event => {
         showStage(stages, event);
         el('status').textContent = event.stage;
       }
     );
+    if (data.reviewGuide === undefined)
+      throw Error('The updated GPU fitter is starting. Try again shortly.');
     const lines = (data.lines || []).map(incoming);
     checkpoint();
     work = {
       ran: true,
       lines,
       original: structuredClone(lines),
-      matched: data.matchedTemplates?.find(t => t.id === data.activeTemplate),
+      reviewGuide: data.reviewGuide,
+      unresolved: data.unresolvedLabels,
+      matched: data.matchedTemplates?.find(t => t.id === data.originalTemplate),
     };
     selected = -1;
     guideOptions();
     persist();
-    el('status').textContent =
-      lines.length + ' editable lines · ' + ((data.elapsedMs || 0) / 1000).toFixed(1) + ' s on GPU';
+    el('status').textContent = lines.length + ' editable lines.' + unresolvedStatus();
   } catch (error) {
     el('status').textContent = String(error);
   } finally {

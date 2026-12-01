@@ -48,6 +48,9 @@ export interface LocalPredictResponse {
   armShapeLabel?: string | null;
   availableArmShapes?: ArmShapeOption[];
   activeTemplate?: string | null;
+  reviewGuide?: string | null;
+  originalTemplate?: string | null;
+  unresolvedLabels?: string[];
   matchedTemplates?: MatchedTemplate[];
   cushionInstances?: CushionInstance[];
   activeCushionIndex?: number | 'all' | null;
@@ -58,6 +61,7 @@ export interface LocalPredictResponse {
 }
 
 export interface AutoLinesOptions {
+  fitReviewGuide?: boolean;
   viewOverride?: string;
   flipArm?: boolean;
   templateId?: string;

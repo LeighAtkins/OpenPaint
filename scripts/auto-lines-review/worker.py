@@ -7,6 +7,7 @@ import os
 import queue
 import sys
 import threading
+from pathlib import Path
 
 import modal
 
@@ -14,6 +15,7 @@ sys.path.insert(0, "/mnt/c/dataset_pipeline_seg/line_pipeline/v2_pipeline/modal_
 from modal_sofa_lines import image, vol
 
 app = modal.App("sofapaint-review-trace")
+image = image.add_local_file(Path(__file__).with_name("guide_fit.py"), remote_path="/app/guide_fit.py")
 
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
 class Review:
@@ -35,6 +37,7 @@ class Review:
         from fastapi.responses import StreamingResponse
         from PIL import Image, ImageDraw
         from serve_sofa_lines_v3 import scls
+        from guide_fit import review_fit, routes_svg
 
         web = FastAPI()
         lock = threading.Lock()
@@ -110,6 +113,15 @@ class Review:
                         model._run_seg_and_style, model._build_crop_9ch = show_parts, show_depth
                         events.put(dict(stage="Detecting upholstery"))
                         result = model.predict(rgb, view_override=payload.get("viewOverride","auto"), template_id=payload.get("templateId",""), flip_arm=bool(payload.get("flipArm")), cushion_index=payload.get("cushionIndex"), arm_shape=payload.get("armShape",""))
+                        if payload.get("fitReviewGuide") is True:
+                            events.put(dict(stage="Original prediction", image=overlay(result["lines"])))
+                            fit = review_fit(rgb, result)
+                            result["originalTemplate"] = result["activeTemplate"]
+                            result["reviewGuide"] = fit[0] if fit else None
+                            result["lines"] = fit[1] if fit else []
+                            result["unresolvedLabels"] = fit[2] if fit else []
+                            result["activeTemplate"] = f"review:{fit[0]}" if fit else None
+                            result["svg"] = routes_svg(result["lines"])
                         events.put(dict(stage="Mapped paths", image=overlay(result["lines"]), result=result))
                     except Exception:
                         import traceback
