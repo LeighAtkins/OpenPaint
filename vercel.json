@@ -1,6 +1,6 @@
 {
   "installCommand": "bun install --frozen-lockfile",
-  "buildCommand": "VITE_DISABLE_AUTO_LINES=true bun run build:vercel",
+  "buildCommand": "if [ \"$VERCEL_ENV:$VERCEL_GIT_COMMIT_REF\" = \"preview:preview/auto-lines-modal\" ]; then VITE_DISABLE_AUTO_LINES=false bun run build:vercel; else VITE_DISABLE_AUTO_LINES=true bun run build:vercel; fi",
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/search/:path*", "destination": "/search.html" },
