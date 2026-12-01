@@ -305,7 +305,7 @@ function openExample(example: Example) {
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
       const untouchedOldPrediction =
         saved.ran &&
-        saved.fitVersion !== 2 &&
+        saved.fitVersion !== 3 &&
         JSON.stringify(saved.lines) === JSON.stringify(saved.original);
       if (!untouchedOldPrediction) work = saved;
     }
@@ -316,7 +316,7 @@ function openExample(example: Example) {
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.fitVersion !== 2
+    : work.fitVersion !== 3
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
@@ -511,7 +511,7 @@ run.onclick = async () => {
     await animation;
     checkpoint();
     work = {
-      fitVersion: 2,
+      fitVersion: data.reviewFitVersion,
       ran: true,
       lines,
       original: structuredClone(lines),

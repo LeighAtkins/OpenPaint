@@ -736,6 +736,19 @@ def surface_spans(rgb, detections, classes, instances=None):
         area = cv2.contourArea(poly)
         if area < 0.035 * size.prod():
             continue
+        # YOLO represents disconnected islands as one polygon with a thin
+        # bridge. Remove bridges before computing bounds or measuring spans.
+        component = np.zeros(rgb.shape[:2], np.uint8)
+        cv2.fillPoly(component, [np.int32(poly)], 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(5,5))
+        component = cv2.morphologyEx(component,cv2.MORPH_OPEN,kernel)
+        contours = cv2.findContours(component,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0]
+        if not contours:
+            continue
+        poly = max(contours,key=cv2.contourArea).reshape(-1,2)
+        area = cv2.contourArea(poly)
+        if area < 0.035 * size.prod():
+            continue
         x, y, w, h = cv2.boundingRect(poly)
         if classes == (0,1) and w < 0.8*h:
             continue  # A narrow arm cap cannot establish the outer side span.
@@ -781,7 +794,10 @@ def surface_spans(rgb, detections, classes, instances=None):
             quad = corners[:,0]
             break
     if quad is None:
-        return boundary
+        rect = cv2.minAreaRect(poly)
+        if cv2.contourArea(poly) < 0.77 * np.prod(rect[1]):
+            return boundary
+        quad = cv2.boxPoints(rect)
     mid = (quad + np.roll(quad, -1, axis=0)) / 2
     axes = [mid[i+2] - mid[i] for i in range(2)]
     if classes == (2,3):

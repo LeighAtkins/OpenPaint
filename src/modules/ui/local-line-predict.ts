@@ -49,6 +49,7 @@ export interface LocalPredictResponse {
   availableArmShapes?: ArmShapeOption[];
   activeTemplate?: string | null;
   reviewGuide?: string | null;
+  reviewFitVersion?: number;
   originalTemplate?: string | null;
   unresolvedLabels?: string[];
   matchedTemplates?: MatchedTemplate[];
