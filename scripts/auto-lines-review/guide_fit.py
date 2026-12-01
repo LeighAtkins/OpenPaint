@@ -841,6 +841,7 @@ def surface_spans(rgb, detections, classes, instances=None):
 def review_fit(rgb, result, detections=()):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
+    side_hem = None
     if view == "cushion":
         guide = "bolster"
         routes, missing = fit_guide(rgb, result, guide)
@@ -859,9 +860,18 @@ def review_fit(rgb, result, detections=()):
             routes = []
         else:
             routes, missing = fit_guide(rgb, result, guide)
-        if guide == "square-side" and not {"G1", "G2", "H1", "H2"}.issubset(
+        if guide == "square-side" and not {"F3", "G1", "G2"}.issubset(
             l["label"] for l in routes
         ):
+            # A far arm can supply a convincing but incorrect upper rail.
+            # The lower edge can still have independent photographic support.
+            bottom = next((l for l in routes if l["label"] == "G2"), None)
+            if bottom:
+                edges = Edges(rgb)
+                vertices = np.asarray(bottom.get("curvePoints") or endpoints(bottom))
+                samples = np.concatenate([np.linspace(a,b,12) for a,b in zip(vertices,vertices[1:])])
+                if edges.support(samples) >= 0.80:
+                    side_hem = dict(bottom,label="Hem",geometrySource="visible lower panel edge")
             routes = []
     if routes and view == "front_standard" and detections:
         size = np.array([rgb.shape[1],rgb.shape[0]])
@@ -881,6 +891,8 @@ def review_fit(rgb, result, detections=()):
     if not routes and view in ("side","back","cushion"):
         classes = {"side":(0,1),"back":(4,), "cushion":(2,3)}[view]
         routes = surface_spans(rgb,detections,classes,result.get("cushionInstances") if view=="cushion" else None)
+        if side_hem and not any(l["label"]=="Hem" for l in routes):
+            routes.append(side_hem)
         guide = "visible-face"
         missing = [k for k in ("Span","Across") if not any(l["label"]==k for l in routes)]
     if not routes:
