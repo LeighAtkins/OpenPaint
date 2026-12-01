@@ -93,15 +93,16 @@ class Review:
 
                     match = scls.match_svg_templates
                     reported_candidates = False
-                    def show_candidates(*args, **kwargs):
+                    def show_candidates(style_probs, view, *args, **kwargs):
                         nonlocal reported_candidates
                         if not reported_candidates:
                             reported_candidates = True
                             entry = next(reversed(model._img_cache.values()), {})
-                            candidates = next(iter(entry.get("raw_by_key", {}).values()), [])
+                            route_key = (view, bool(payload.get("flipArm")))
+                            candidates = entry.get("raw_by_key", {}).get(route_key, []) if view != "cushion" else []
                             if candidates:
                                 events.put(dict(stage="Before guide refinement", image=overlay(candidates)))
-                        return match(*args, **kwargs)
+                        return match(style_probs, view, *args, **kwargs)
 
                     try:
                         model._img_cache.clear()
