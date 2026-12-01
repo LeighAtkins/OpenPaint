@@ -59,7 +59,27 @@ export function showStage(host: HTMLElement, event: TraceEvent) {
     const img = new Image();
     img.src = event.image;
     img.alt = event.stage;
-    item.append(img);
+    const zoom = document.createElement('button');
+    zoom.type = 'button';
+    zoom.setAttribute('aria-label', 'Enlarge ' + event.stage);
+    zoom.style.cssText = 'border:0;background:none;padding:0;cursor:zoom-in';
+    zoom.append(img);
+    zoom.onclick = () => {
+      const dialog = document.createElement('dialog');
+      dialog.setAttribute('aria-label', event.stage);
+      const full = new Image();
+      full.src = img.src;
+      full.alt = img.alt;
+      full.style.cssText = 'display:block;max-width:80vw;max-height:75vh;object-fit:contain';
+      const close = document.createElement('button');
+      close.textContent = 'Close';
+      close.onclick = () => dialog.close();
+      dialog.append(caption.cloneNode(true), full, close);
+      dialog.addEventListener('close', () => dialog.remove(), { once: true });
+      document.body.append(dialog);
+      dialog.showModal();
+    };
+    item.append(zoom);
   }
   host.append(item);
   host.scrollLeft = host.scrollWidth;
