@@ -122,9 +122,15 @@ class Review:
                         result = model.predict(rgb, view_override=payload.get("viewOverride","auto"), template_id=payload.get("templateId",""), flip_arm=bool(payload.get("flipArm")), cushion_index=payload.get("cushionIndex"), arm_shape=payload.get("armShape",""))
                         if payload.get("fitReviewGuide") is True:
                             events.put(dict(stage="Original prediction", image=overlay(result["lines"])))
-                            fit = review_fit(rgb, result)
+                            entry = next(reversed(model._img_cache.values()), {})
+                            prediction = entry.get("seg_res")
+                            detections = []
+                            if prediction is not None and prediction.masks is not None:
+                                detections = list(zip(prediction.boxes.cls.cpu().tolist(), prediction.boxes.conf.cpu().tolist(), prediction.masks.xy))
+                            fit = review_fit(rgb, result, detections)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
+                            result["reviewFitVersion"] = 2
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None

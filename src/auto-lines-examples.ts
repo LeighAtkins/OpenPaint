@@ -12,6 +12,7 @@ type Line = {
   geometrySource?: string;
 };
 type Work = {
+  fitVersion?: number;
   lines: Line[];
   original: Line[];
   matched?: MatchedTemplate;
@@ -20,6 +21,7 @@ type Work = {
   unresolved?: string[];
 };
 const references: Record<string, [string, string]> = {
+  'visible-face': ['Visible panel spans', '/auto-lines-examples/visible-face.svg'],
   'square-front': ['Square-arm front', '/auto-lines-examples/square-front.svg'],
   'rolled-front': ['Rolled-arm front', '/auto-lines-examples/rolled-front.svg'],
   'square-side': ['Square-arm high back · side', '/auto-lines-examples/square-side.svg'],
@@ -300,7 +302,13 @@ function openExample(example: Example) {
   work = { lines: [], original: [], ran: false };
   try {
     const saved = JSON.parse(localStorage.getItem(key()) || 'null');
-    if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) work = saved;
+    if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
+      const untouchedOldPrediction =
+        saved.ran &&
+        saved.fitVersion !== 2 &&
+        JSON.stringify(saved.lines) === JSON.stringify(saved.original);
+      if (!untouchedOldPrediction) work = saved;
+    }
   } catch {}
   photo.src = example.src;
   photo.alt = example.name;
@@ -308,7 +316,7 @@ function openExample(example: Example) {
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.reviewGuide === undefined
+    : work.fitVersion !== 2
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
@@ -503,6 +511,7 @@ run.onclick = async () => {
     await animation;
     checkpoint();
     work = {
+      fitVersion: 2,
       ran: true,
       lines,
       original: structuredClone(lines),

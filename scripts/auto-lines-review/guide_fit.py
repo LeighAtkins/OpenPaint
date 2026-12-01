@@ -521,9 +521,11 @@ def cylinder(rgb, bbox, edges, mask):
         caps.append((support, np.array(center), basis))
     caps.sort(key=lambda cap: -cap[0])
     support, near, basis = caps[0]
-    _, far, other = caps[1]
+    far_support, far, other = caps[1]
     if (
         support < 0.52
+        or far_support < 0.40
+        or np.max(np.abs(np.log(np.linalg.norm(basis,axis=1)/np.linalg.norm(other,axis=1)))) > np.log(1.6)
         or np.linalg.norm(far - near) < 1.5 * np.linalg.norm(basis, axis=1).max()
     ):
         return {}
@@ -724,7 +726,103 @@ def fit_guide(rgb, result, guide, part_mask=None):
     return out, [label for label in labels if label not in {l["label"] for l in out}]
 
 
-def review_fit(rgb, result):
+def surface_spans(rgb, detections, classes, instances=None):
+    """Measure two image-supported spans on one visible segmented component."""
+    size = np.array([rgb.shape[1], rgb.shape[0]])
+    choices = []
+    for cls, confidence, poly in detections:
+        if cls not in classes or confidence < 0.35 or len(poly) < 4:
+            continue
+        area = cv2.contourArea(poly)
+        if area < 0.035 * size.prod():
+            continue
+        x, y, w, h = cv2.boundingRect(poly)
+        if classes == (0,1) and w < 0.8*h:
+            continue  # A narrow arm cap cannot establish the outer side span.
+        if classes == (2,3) and cls == 3 and not instances:
+            continue
+        if instances:
+            box = np.array([x,y,x+w,y+h]) / np.tile(size,2)
+            if not any(np.max(np.abs(box - inst["bbox"])) < 0.09 for inst in instances):
+                continue
+        choices.append((area * confidence, poly))
+    if not choices:
+        return []
+    poly = max(choices, key=lambda pair: pair[0])[1]
+    mask = np.zeros(rgb.shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.int32(poly)], 1)
+    hull = cv2.convexHull(poly)
+    boundary = []
+    edges = Edges(rgb)
+    if classes in ((0,1),(4,)):
+        # Follow the bottom of the owning panel where a long coherent hem
+        # is visible. This also works for curved and non-rectangular sides.
+        x,y,w,h = cv2.boundingRect(poly)
+        xs = np.arange(x, x+w)
+        ys = mask.shape[0]-1-np.argmax(mask[::-1,xs],axis=0)
+        floor = np.quantile(ys,0.7)
+        good = (ys > floor - 0.21*h) & (ys < size[1]-4) & (xs>3) & (xs<size[0]-4)
+        sections = np.split(np.flatnonzero(good),np.flatnonzero(np.diff(np.flatnonzero(good))>1)+1)
+        section = max(sections,key=len)
+        if len(section)>0.68*w and w>0.2*size[0]:
+            ii=section[np.linspace(1,len(section)-2,50).astype(int)]
+            seed=np.column_stack([xs[ii],ys[ii]]) / size
+            if np.max(np.abs(np.diff(ys[ii]))) < 0.12*h:
+                path=edges.follow(seed,max(3,round(min(size)*0.008)))
+                if path is not None and path.min()>=0 and path.max()<=1:
+                    a,b=path[[0,-1]]
+                    boundary.append(dict(label="Hem",x1=float(a[0]),y1=float(a[1]),x2=float(b[0]),y2=float(b[1]),isCurve=True,curvePoints=path[::3].tolist()+[b.tolist()],geometrySource="visible lower panel edge"))
+    if cv2.contourArea(poly) < 0.83 * cv2.contourArea(hull):
+        return boundary
+    quad = None
+    for epsilon in (0.018, 0.025, 0.035, 0.045, 0.055):
+        corners = cv2.approxPolyDP(hull, epsilon * cv2.arcLength(hull, True), True)
+        if len(corners) == 4 and cv2.contourArea(corners) > 0.76 * cv2.contourArea(hull):
+            quad = corners[:,0]
+            break
+    if quad is None:
+        return boundary
+    mid = (quad + np.roll(quad, -1, axis=0)) / 2
+    axes = [mid[i+2] - mid[i] for i in range(2)]
+    if classes == (2,3):
+        axes.sort(key=np.linalg.norm,reverse=True)
+    else:
+        axes.sort(key=lambda v: abs(v[0])/np.linalg.norm(v), reverse=True)
+    center = quad.mean(axis=0)
+    out = boundary
+    for label, axis in zip(("Span","Across"), axes):
+        axis = axis / np.linalg.norm(axis)
+        r = int(np.linalg.norm(size))
+        points = np.rint(center + np.arange(-r,r+1)[:,None]*axis).astype(int)
+        x,y = np.clip(points,0,size-1).T
+        inside = mask[y,x].astype(bool) & (points == np.clip(points,0,size-1)).all(axis=1)
+        if not inside[r]:
+            continue
+        i = r - np.argmax(~inside[r::-1]) + 1
+        j = r + np.argmax(~inside[r:]) - 1
+        if j-i < 0.12*size.min():
+            continue
+        ends = points[[i,j]]
+        # An image boundary cannot locate a cut-off endpoint. Require a local
+        # photograph edge at both observed mask crossings.
+        if (ends < 3).any() or (ends > size-4).any():
+            continue
+        radius = max(3,round(size.min()*0.012))
+        for k,(px,py) in enumerate(ends):
+            offsets=np.arange(-radius,radius+1)
+            probes=np.clip(np.rint(ends[k]+offsets[:,None]*axis).astype(int),0,size-1)
+            dist=edges.distance[probes[:,1],probes[:,0]]
+            best=np.argmin(dist+0.13*np.abs(offsets))
+            if dist[best]>max(2,size.min()*0.004):
+                break
+            ends[k]=probes[best]
+        else:
+            a,b=ends/size
+            out.append(dict(label=label,x1=float(a[0]),y1=float(a[1]),x2=float(b[0]),y2=float(b[1]),isCurve=False,geometrySource="visible component span"))
+    return out
+
+
+def review_fit(rgb, result, detections=()):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
     if view == "cushion":
@@ -742,12 +840,33 @@ def review_fit(rgb, result):
             "back": "square-back",
         }.get(view)
         if not guide:
-            return None
-        routes, missing = fit_guide(rgb, result, guide)
-        if guide == "square-side" and not {"F3", "G1", "G2"}.issubset(
+            routes = []
+        else:
+            routes, missing = fit_guide(rgb, result, guide)
+        if guide == "square-side" and not {"G1", "G2", "H1", "H2"}.issubset(
             l["label"] for l in routes
         ):
-            return None
+            routes = []
+    if routes and view == "front_standard" and detections:
+        size = np.array([rgb.shape[1],rgb.shape[0]])
+        kept = []
+        for line in routes:
+            arm = line["label"] in ("B1","B2","C1","C2","C3","E1")
+            allowed = [p for c,conf,p in detections if conf >= 0.22 and (not arm or c in (0,1))]
+            pts = np.array(line.get("curvePoints") or endpoints(line)) * size
+            samples = np.concatenate([np.linspace(a,b,16) for a,b in zip(pts,pts[1:])])
+            tol = 0.016 * size.min()
+            inside = [any(cv2.pointPolygonTest(poly,tuple(point),True)>=-tol for poly in allowed) for point in samples]
+            if np.mean(inside)>=0.96 and inside[0] and inside[-1]:
+                kept.append(line)
+            else:
+                missing.append(line["label"])
+        routes = kept
+    if not routes and view in ("side","back","cushion"):
+        classes = {"side":(0,1),"back":(4,), "cushion":(2,3)}[view]
+        routes = surface_spans(rgb,detections,classes,result.get("cushionInstances") if view=="cushion" else None)
+        guide = "visible-face"
+        missing = [k for k in ("Span","Across") if not any(l["label"]==k for l in routes)]
     if not routes:
         return None
     return guide, routes, missing
