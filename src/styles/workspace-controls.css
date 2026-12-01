@@ -39,3 +39,7 @@ body.zipper-style-active #lineStylePopoverPanel #lineStylePreviewWrap { height:2
 #lineStyleQuickArrowButtons .tbtn { transform:none; box-shadow:none; }
 #lineStyleQuickArrowButtons .tbtn.active { background:#2563eb; color:white; }
 #lineStyleQuickArrowButtons svg { width:24px; height:24px; flex:none; }
+
+#autoLinesTrace .trace-steps { display:flex; align-items:flex-start; gap:8px; overflow:auto; }
+#autoLinesTrace .trace-steps div { min-width:100px; max-width:150px; }
+#autoLinesTrace img { display:block; width:130px; max-height:92px; object-fit:contain; }

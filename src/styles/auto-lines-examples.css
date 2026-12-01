@@ -1,0 +1,187 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f7f8f6;
+  color: #182d30;
+  font:
+    15px/1.45 system-ui,
+    sans-serif;
+}
+header,
+main {
+  padding: 14px clamp(15px, 4vw, 64px);
+}
+header {
+  background: white;
+  border-bottom: 1px solid #dce4e2;
+  color: #53706f;
+}
+header a {
+  font-weight: 750;
+  text-decoration: none;
+  color: #163e40;
+}
+header span {
+  margin: 0 12px;
+}
+main {
+  max-width: 1520px;
+  margin: auto;
+}
+h1 {
+  font-size: clamp(28px, 3vw, 43px);
+  letter-spacing: -0.045em;
+  margin: 12px 0 16px;
+}
+h2 {
+  font-size: 21px;
+  margin: 0 auto 0 0;
+}
+h3 {
+  font-size: 15px;
+  margin: 0 0 9px;
+}
+button,
+select {
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #ccd8d5;
+  border-radius: 7px;
+  padding: 6px 11px;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button:focus-visible,
+select:focus-visible {
+  outline: 3px solid #267ad3;
+}
+button[aria-pressed='true'] {
+  outline: 2px solid #167464;
+}
+nav {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+}
+nav button {
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+}
+nav img {
+  width: 100%;
+  aspect-ratio: 2;
+  object-fit: cover;
+  display: block;
+}
+nav span {
+  display: block;
+  padding: 5px 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.actions,
+.guide-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.actions {
+  margin: 22px 0 12px;
+}
+#run {
+  background: #14695e;
+  color: white;
+}
+.compare {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 14px;
+}
+.compare > section,
+.process {
+  background: white;
+  border: 1px solid #dce4e2;
+  border-radius: 10px;
+  padding: 14px;
+  min-width: 0;
+}
+#board {
+  position: relative;
+}
+#photo {
+  width: 100%;
+  display: block;
+}
+#ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#guide img,
+#guide object {
+  width: 100%;
+  height: clamp(230px, 32vw, 460px);
+  object-fit: contain;
+}
+.guide-head {
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+#help,
+#status {
+  font-size: 13px;
+  color: #536364;
+}
+#labels {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.process {
+  margin-bottom: 14px;
+}
+.trace-steps {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  overflow: auto;
+}
+.trace-steps div {
+  min-width: 110px;
+  font-size: 12px;
+}
+.trace-steps img {
+  display: block;
+  width: 140px;
+  max-height: 100px;
+  object-fit: contain;
+  margin-top: 5px;
+}
+#ink text {
+  font: bold 14px system-ui;
+  paint-order: stroke;
+  stroke: white;
+  stroke-width: 3px;
+  pointer-events: none;
+}
+@media (max-width: 700px) {
+  nav {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .compare {
+    grid-template-columns: 1fr;
+  }
+  .actions h2 {
+    width: 100%;
+  }
+}

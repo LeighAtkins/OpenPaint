@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Auto Lines examples · SofaPaint</title>
+  </head>
+  <body>
+    <header><a href="/">SofaPaint</a><span>/</span> Auto Lines examples</header>
+    <main>
+      <h1>Try Auto Lines</h1>
+      <nav id="examples" aria-label="Studio examples"></nav>
+      <section class="actions">
+        <h2 id="name"></h2>
+        <button id="run">Auto Lines</button><button id="undo" disabled>Undo</button
+        ><button id="remove" disabled>Remove line</button
+        ><button id="reset" disabled>Start clean</button
+        ><button id="download" disabled>Export corrections</button>
+      </section>
+      <section class="process">
+        <h3>Processing</h3>
+        <div id="status" role="status">Ready</div>
+        <div class="trace-steps" id="stages"></div>
+      </section>
+      <div class="compare">
+        <section>
+          <h3>Drawing</h3>
+          <div id="board">
+            <img id="photo" alt="" /><svg
+              id="ink"
+              viewBox="0 0 1000 1000"
+              preserveAspectRatio="none"
+              aria-label="Editable measurement paths"
+            ></svg>
+          </div>
+          <p id="help">
+            Run Auto Lines, then select a line. Drag its handles to correct it or remove it.
+          </p>
+          <div id="labels" aria-label="Select a measurement"></div>
+        </section>
+        <section>
+          <div class="guide-head">
+            <h3>Measurement guide</h3>
+            <select id="guides" aria-label="Guide source"></select>
+          </div>
+          <div id="guide"></div>
+        </section>
+      </div>
+
+    </main>
+    <script type="module" src="/src/auto-lines-examples.ts"></script>
+  </body>
+</html>
