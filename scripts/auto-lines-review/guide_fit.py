@@ -10,6 +10,7 @@ import numpy as np
 from square_crown import square_crown
 from roll_tapes import roll_tapes
 from roll_outline import roll_outline
+from rear_slice import rear_slice
 from vector_cap import registered_roll_base
 from sloped_side import sloped_side_paths
 from box_cushion import box_face_paths
@@ -792,6 +793,7 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
     lines = {l["label"]: l for l in result["lines"]}
     edges = Edges(rgb)
     paths = {}
+    partial_rear = {}
     try:
         if guide == "rounded-t":
             instances = result.get("cushionInstances", [])
@@ -809,6 +811,9 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
             paths = sloped_side_paths(rgb, lines, detections, edges)
         elif guide == "square-back":
             paths = rear_panel_paths(lines, edges, detections)
+            if "J1" not in paths:
+                partial_rear = rear_slice(lines, edges, detections, paths, rgb)
+                paths.update(partial_rear)
         else:
             paths = frame_fit(guide, lines, edges)
     except (KeyError, ValueError, cv2.error, np.linalg.LinAlgError):
@@ -852,6 +857,12 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
                 # Keep the C junction as a vertex of the displayed piping.
                 mid = len(pts)//2
                 pieces = [pts[:mid+1], pts[mid:]]
+            if label in partial_rear and label in ("L1", "L2") and "J1" in paths:
+                # Retain the shared height endpoint when simplifying the piping.
+                joint = paths["J1"][0 if label == "L1" else -1]
+                i = np.searchsorted(pts[:, 0], joint[0])
+                if 0 < i < len(pts):
+                    pieces = [np.vstack((pts[:i], joint)), np.vstack((joint, pts[i:]))]
             fitted = [cv2.approxPolyDP(np.float32(piece * edges.size),
                       max(1, min(edges.size) * .003), False).reshape(-1, 2) / edges.size
                       for piece in pieces]
@@ -861,6 +872,11 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
             line["geometrySource"] = (
                 "side-face slice between photographed boundaries" if label in ("H2", "G2", "G3")
                 else "photographed sloped side panel boundary"
+            )
+        if label in partial_rear:
+            line["geometrySource"] = (
+                "rear face height between photographed lip and hem" if label=="J1"
+                else "photographed rear panel edge between side-wall junctions"
             )
         if partial_box:
             line["geometrySource"] = {

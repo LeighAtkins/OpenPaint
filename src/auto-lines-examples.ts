@@ -19,6 +19,7 @@ type Work = {
   ran: boolean;
   reviewGuide?: string | null;
   unresolved?: string[];
+  registeredFace?: { labels: string[]; points: Pt[] };
 };
 const references: Record<string, [string, string]> = {
   'visible-face': ['Visible panel spans', '/auto-lines-examples/visible-face.svg'],
@@ -106,6 +107,22 @@ function draw(name: string, attrs: Record<string, string | number>) {
 function render() {
   svg.replaceChildren();
   el('labels').replaceChildren();
+  const picked = work.lines[selected];
+  const face = work.registeredFace;
+  const showFace = !!picked && !!face && face.labels.includes(picked.label);
+  if (showFace) {
+    draw('polygon', {
+      points: face.points.join(' '),
+      fill: '#13a98b',
+      'fill-opacity': 0.14,
+      stroke: '#077860',
+      'stroke-width': 1.5,
+      'vector-effect': 'non-scaling-stroke',
+      'pointer-events': 'none',
+      'aria-label': 'Photographed face used by Auto Lines',
+    });
+  }
+  el('face-note').hidden = !showFace;
   const anchors: Pt[] = [];
   work.lines.forEach((line, i) => {
     const split = line.hiddenFrom;
@@ -307,7 +324,7 @@ function openExample(example: Example) {
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
       const untouchedOldPrediction =
         saved.ran &&
-        saved.fitVersion !== 16 &&
+        saved.fitVersion !== 17 &&
         JSON.stringify(saved.lines) === JSON.stringify(saved.original);
       if (!untouchedOldPrediction) work = saved;
     }
@@ -318,7 +335,7 @@ function openExample(example: Example) {
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.fitVersion !== 16
+    : work.fitVersion !== 17
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
@@ -538,6 +555,12 @@ run.onclick = async () => {
       original: structuredClone(lines),
       reviewGuide: data.reviewGuide,
       unresolved: data.unresolvedLabels,
+      registeredFace: data.vectorFaceEvidence?.panel?.length
+        ? {
+            labels: data.vectorFaceEvidence.applied,
+            points: data.vectorFaceEvidence.panel.map(([x, y]) => [1000 * x, 1000 * y]),
+          }
+        : undefined,
       matched: data.matchedTemplates?.find(t => t.id === data.originalTemplate),
     };
     selected = -1;

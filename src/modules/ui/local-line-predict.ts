@@ -50,6 +50,12 @@ export interface LocalPredictResponse {
   activeTemplate?: string | null;
   reviewGuide?: string | null;
   reviewFitVersion?: number;
+  vectorFaceEvidence?: {
+    redraw: string;
+    candidates: number;
+    applied: string[];
+    panel?: [number, number][] | null;
+  };
   originalTemplate?: string | null;
   unresolvedLabels?: string[];
   matchedTemplates?: MatchedTemplate[];
