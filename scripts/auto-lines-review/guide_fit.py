@@ -9,6 +9,7 @@ import numpy as np
 
 from square_crown import square_crown
 from roll_tapes import roll_tapes
+from roll_outline import roll_outline
 from vector_cap import registered_roll_base
 from sloped_side import sloped_side_paths
 from box_cushion import box_face_paths
@@ -1395,9 +1396,13 @@ def review_fit(rgb, result, detections=(), vector_faces=None):
                     checked["C1"] = path
             source = "transverse cap piping at the inner upright wall"
         else:
-            labels = ("C1", "C3")
+            labels = ("C1", "C3", "E1")
             if base and crown:
                 checked = roll_tapes(rgb, detections, crown, base)
+                if "C1" in checked and "C3" in checked:
+                    outline = roll_outline(Edges(rgb), detections, checked, base, kept.get("B1") or raw.get("B1"))
+                    if outline is not None:
+                        checked["E1"] = outline
             source = "photographed front roll and stem contact"
             if base and base.get("geometrySource", "").startswith("Baidu"):
                 source = "Baidu cap registered to the photograph and upper piping"
@@ -1409,6 +1414,8 @@ def review_fit(rgb, result, detections=(), vector_faces=None):
             a, b = path[[0, -1]]
             line = dict(label=label, x1=a[0], y1=a[1], x2=b[0], y2=b[1],
                         isCurve=len(path)>2, geometrySource=source)
+            if label == "E1":
+                line["geometrySource"] = source + " with continuous piping to the inner junction"
             if len(path)>2:
                 line["curvePoints"] = path.tolist()
             kept[label] = line

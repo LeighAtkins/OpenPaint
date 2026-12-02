@@ -307,7 +307,7 @@ function openExample(example: Example) {
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
       const untouchedOldPrediction =
         saved.ran &&
-        saved.fitVersion !== 15 &&
+        saved.fitVersion !== 16 &&
         JSON.stringify(saved.lines) === JSON.stringify(saved.original);
       if (!untouchedOldPrediction) work = saved;
     }
@@ -318,7 +318,7 @@ function openExample(example: Example) {
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.fitVersion !== 15
+    : work.fitVersion !== 16
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
