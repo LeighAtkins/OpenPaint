@@ -19,10 +19,13 @@ app = modal.App("sofapaint-review-trace")
 # Deploy environment dependencies: fonttools==4.59.0 and defusedxml==0.7.1.
 import importlib.util
 for package in ("fontTools","defusedxml"):
-    module=importlib.util.find_spec(package)
-    if not module or not module.origin:
-        raise RuntimeError(f"Install the deployment dependency {package}")
-    image=image.add_local_dir(Path(module.origin).parent,remote_path=f"/app/{package}",
+    package_path=Path(f"/app/{package}")
+    if modal.is_local():
+        module=importlib.util.find_spec(package)
+        if not module or not module.origin:
+            raise RuntimeError(f"Install the deployment dependency {package}")
+        package_path=Path(module.origin).parent
+    image=image.add_local_dir(package_path,remote_path=f"/app/{package}",
                               ignore=lambda p: p.is_file() and p.suffix!=".py")
 image = image.add_local_file(Path(__file__).with_name("guide_fit.py"), remote_path="/app/guide_fit.py")
 
@@ -197,7 +200,7 @@ class Review:
                                     candidates=len(vectors["faces"]),applied=applied)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 13
+                            result["reviewFitVersion"] = 14
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None

@@ -8,7 +8,23 @@ def _side_owner(detections, hem, size):
     candidates = []
     for cls, confidence, poly in detections:
         # A continuous upholstered rear and arm may be segmented as one back.
-        if cls not in (0, 1, 4) or confidence < 0.45:
+        if cls == 3 and confidence >= 0.35:
+            # On one-piece upholstery the frame and back predictions can
+            # independently outline the same side. Require agreement on the
+            # whole face before accepting a frame-class proposal.
+            contour = cv2.convexHull(np.float32(poly))
+            area = cv2.contourArea(contour)
+
+            def overlap(other):
+                hull = cv2.convexHull(np.float32(other))
+                shared, _ = cv2.intersectConvexConvex(contour, hull)
+                return shared / max(1, area + cv2.contourArea(hull) - shared)
+
+            if not any(
+                c == 4 and q >= 0.16 and overlap(p) > 0.87 for c, q, p in detections
+            ):
+                continue
+        elif cls not in (0, 1, 4) or confidence < 0.45:
             continue
         poly = np.asarray(poly, np.float32)
         x, y, w, h = cv2.boundingRect(poly)
