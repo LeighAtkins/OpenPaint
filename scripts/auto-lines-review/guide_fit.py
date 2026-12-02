@@ -7,6 +7,7 @@ the view. Guide selection uses model landmarks, arm style and image edges.
 import cv2
 import numpy as np
 
+from sloped_side import sloped_side_paths
 from box_cushion import box_face_paths
 from cap_contact import apron_piping, shared_lower_edge
 from rounded_t_cushion import rounded_t_paths
@@ -14,6 +15,7 @@ from rounded_t_cushion import rounded_t_paths
 GUIDES = {
     "square-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 D"),
     "rolled-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 C5 D E1"),
+    "sloped-side": ("side", "F2 G1 G2 G3 G4 H1 H2 H3 H4"),
     "square-side": ("side", "F1 F2 F3 F4 G1 G2 H1 H2 H3"),
     "square-back": ("back", "L1 L2 J1"),
     "boxed": ("cushion", "A B C D"),
@@ -799,6 +801,8 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
                     if guide == "bolster"
                     else boxed(rgb, instances[0]["bbox"], lines, edges)
                 )
+        elif guide == "sloped-side":
+            paths = sloped_side_paths(rgb, lines, detections, edges)
         elif guide == "square-back":
             paths = rear_panel_paths(lines, edges, detections)
         else:
@@ -849,6 +853,11 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
                       for piece in pieces]
             pts = fitted[0] if len(fitted) == 1 else np.concatenate([fitted[0], fitted[1][1:]])
             line["curvePoints"] = pts.tolist()
+        if guide == "sloped-side":
+            line["geometrySource"] = (
+                "side-face slice between photographed boundaries" if label in ("H2", "G2", "G3")
+                else "photographed sloped side panel boundary"
+            )
         if partial_box:
             line["geometrySource"] = {
                 "A": "photographed rear edge of selected cushion",
@@ -1297,7 +1306,7 @@ def review_fit(rgb, result, detections=()):
             "front_standard": {"square": "square-front", "rolled": "rolled-front"}.get(
                 result.get("armShape")
             ),
-            "side": "square-side",
+            "side": "sloped-side" if result.get("activeTemplate") == "cw:CS3B-SLA-SB/side" else "square-side",
             "back": "square-back",
         }.get(view)
         if guide == "rolled-front":

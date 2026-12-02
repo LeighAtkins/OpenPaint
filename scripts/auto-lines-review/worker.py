@@ -1,5 +1,6 @@
 """Preview-only streaming adapter around the deployed SofaLines predictor."""
 import base64
+import hashlib
 import hmac
 import io
 import json
@@ -19,9 +20,10 @@ image = image.add_local_file(Path(__file__).with_name("guide_fit.py"), remote_pa
 
 image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_path="/app/cap_contact.py")
 
+image = image.add_local_file(Path(__file__).with_name("sloped_side.py"), remote_path="/app/sloped_side.py")
 image = image.add_local_file(Path(__file__).with_name("rounded_t_cushion.py"), remote_path="/app/rounded_t_cushion.py")
 
-for module in ("cushion_outline.py", "box_cushion.py"):
+for module in ("cushion_outline.py", "box_cushion.py", "vector_panel.py", "vector_faces.json"):
     image = image.add_local_file(Path(__file__).with_name(module), remote_path=f"/app/{module}")
 
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
@@ -44,7 +46,9 @@ class Review:
         from fastapi.responses import StreamingResponse
         from PIL import Image, ImageDraw
         from serve_sofa_lines_v3 import scls
-        from guide_fit import review_fit, routes_svg
+        from guide_fit import Edges, fit_guide, review_fit, routes_svg
+        from vector_panel import apply_panel, corroborate_curved_side, imported_record, register_panel
+        vector_cache = json.loads(Path("/app/vector_faces.json").read_text())
 
         web = FastAPI()
         lock = threading.Lock()
@@ -60,7 +64,13 @@ class Review:
         def trace(payload: dict, x_api_key: str = Header(default="")):
             if not x_api_key or not hmac.compare_digest(x_api_key, os.environ["SOFA_LINES_API_KEY"]):
                 raise HTTPException(401)
-            rgb = np.array(Image.open(io.BytesIO(base64.b64decode(payload["imageDataUrl"].split(",")[-1]))).convert("RGB"))
+            source_bytes = base64.b64decode(payload["imageDataUrl"].split(",")[-1])
+            rgb = np.array(Image.open(io.BytesIO(source_bytes)).convert("RGB"))
+            vectors = vector_cache.get(hashlib.sha256(source_bytes).hexdigest()) if payload.get("useVectorFaces",True) else None
+            if payload.get("vectorProposal") is not None:
+                vectors=imported_record(payload["vectorProposal"])
+                if vectors is None:
+                    raise HTTPException(400,"Invalid vector face geometry")
             events = queue.Queue()
 
             def compute():
@@ -135,9 +145,44 @@ class Review:
                             if prediction is not None and prediction.masks is not None:
                                 detections = list(zip(prediction.boxes.cls.cpu().tolist(), prediction.boxes.conf.cpu().tolist(), prediction.masks.xy))
                             fit = review_fit(rgb, result, detections)
+                            if vectors:
+                                def face_overlay(faces):
+                                    im = Image.fromarray(rgb)
+                                    im.thumbnail((640,400))
+                                    pen = ImageDraw.Draw(im)
+                                    for face in faces:
+                                        p = [(float(x)*im.width,float(y)*im.height) for x,y in face]
+                                        pen.line(p + p[:1], fill="#15c7a6", width=2)
+                                    return thumbnail(np.asarray(im))
+                                events.put(dict(stage="Baidu face proposals",
+                                    image=face_overlay(f["points"] for f in vectors["faces"])))
+                                guide = {"side":"square-side","back":"square-back","cushion":"boxed"}.get(result["view"])
+                                if guide=="boxed" and (not fit or fit[0]!="boxed"):
+                                    guide=None
+                                if fit and fit[0]=="sloped-side":
+                                    guide=None
+                                registered=register_panel(vectors,guide,Edges(rgb),detections) if guide else None
+                                baseline=fit
+                                if registered and guide=="square-side" and (not fit or fit[0]!=guide):
+                                    routes,missing=fit_guide(rgb,result,guide,detections=detections)
+                                    if {"F3","G1","G2"} <= {l["label"] for l in routes}:
+                                        baseline=(guide,routes,missing)
+                                applied=[]
+                                curved=corroborate_curved_side(vectors,fit,np.array(rgb.shape[1::-1]),detections)
+                                if curved:
+                                    applied=[line["label"] for line in fit[1]]
+                                    events.put(dict(stage="Photo-confirmed sloped side",image=face_overlay([curved["points"]])))
+                                if registered and baseline and baseline[0]==guide:
+                                    merged,applied=apply_panel(baseline,registered)
+                                    if applied:
+                                        fit=merged
+                                        events.put(dict(stage="Photo-registered Baidu face",
+                                            detail=guide,image=face_overlay([np.concatenate(registered[0])])))
+                                result["vectorFaceEvidence"]=dict(redraw=vectors["redraw"],
+                                    candidates=len(vectors["faces"]),applied=applied)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 12
+                            result["reviewFitVersion"] = 13
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None

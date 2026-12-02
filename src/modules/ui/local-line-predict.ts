@@ -62,6 +62,7 @@ export interface LocalPredictResponse {
 }
 
 export interface AutoLinesOptions {
+  vectorProposal?: { redraw: string; faces: {group: string; points: number[][]}[] };
   fitReviewGuide?: boolean;
   viewOverride?: string;
   flipArm?: boolean;

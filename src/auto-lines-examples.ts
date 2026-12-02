@@ -1,3 +1,4 @@
+import { readVectorFaces } from './modules/ui/baidu-vector-faces';
 import './styles/auto-lines-examples.css';
 import { guideUrl, showStage, tracePrediction } from './modules/ui/auto-lines-trace';
 import type { TraceEvent } from './modules/ui/auto-lines-trace';
@@ -24,6 +25,7 @@ const references: Record<string, [string, string]> = {
   'visible-face': ['Visible panel spans', '/auto-lines-examples/visible-face.svg'],
   'square-front': ['Square-arm front', '/auto-lines-examples/square-front.svg'],
   'rolled-front': ['Rolled-arm front', '/auto-lines-examples/rolled-front.svg'],
+  'sloped-side': ['Sloped arm, short back (side)', '/cw-svgs/CS3B-SLA-SB/side.svg'],
   'square-side': ['Square-arm high back · side', '/auto-lines-examples/square-side.svg'],
   'square-back': ['Back panel', '/auto-lines-examples/square-back.svg'],
   'rounded-t': ['CC-RT - rounded T cushion', '/cw-svgs/CC-RT/cushion.svg'],
@@ -306,7 +308,7 @@ function openExample(example: Example) {
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
       const untouchedOldPrediction =
         saved.ran &&
-        saved.fitVersion !== 12 &&
+        saved.fitVersion !== 13 &&
         JSON.stringify(saved.lines) === JSON.stringify(saved.original);
       if (!untouchedOldPrediction) work = saved;
     }
@@ -317,7 +319,7 @@ function openExample(example: Example) {
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.fitVersion !== 12
+    : work.fitVersion !== 13
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
@@ -458,6 +460,23 @@ download.onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
+const vectorFile=el<HTMLInputElement>('vectorFile');
+const importVector=el<HTMLButtonElement>('importVector');
+const importedFaces=new Map<string,{redraw:string;faces:ReturnType<typeof readVectorFaces>}>();
+importVector.onclick=()=>{ if (!busy && !loadingCustomer) vectorFile.click(); };
+vectorFile.onchange=async ()=>{
+  const file=vectorFile.files?.[0], id=current.id;
+  vectorFile.value='';
+  if (!file || busy || loadingCustomer) return;
+  try {
+    if(file.size>750000) throw Error('Choose a redraw smaller than 750 KB.');
+    const source=await file.text();
+    if(id!==current.id || busy || !photo.naturalWidth) return;
+    const faces=readVectorFaces(source,photo.naturalWidth,photo.naturalHeight);
+    importedFaces.set(id,{redraw:file.name.slice(0,120),faces});
+    el('status').textContent='Baidu redraw ready. Run Auto Lines to check its faces against this photo.';
+  } catch(error) {el('status').textContent=String(error);}
+};
 run.onclick = async () => {
   if (
     busy ||
@@ -490,7 +509,7 @@ run.onclick = async () => {
     });
     const data = await tracePrediction(
       imageData,
-      { viewOverride: current.view, fitReviewGuide: true },
+      { viewOverride: current.view, fitReviewGuide: true, vectorProposal: importedFaces.get(current.id) },
       event => {
         showStage(stages, event);
         el('status').textContent = event.stage;
