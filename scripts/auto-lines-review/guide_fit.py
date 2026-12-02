@@ -1352,7 +1352,7 @@ def fit_box_instances(rgb, result, detections, members):
     return ("boxed", routes, missing) if routes else None
 
 
-def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=None):
+def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=None, backrest_face=None):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
     side_hem = None
@@ -1481,7 +1481,7 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                 line["curvePoints"] = path.tolist()
             kept[label] = line
         if detections:
-            slices = backrest_slices(Edges(rgb), detections, kept.get("A2"), vector_faces)
+            slices = backrest_slices(Edges(rgb), detections, kept.get("A2"), vector_faces, backrest_face)
             for label in ("A1", "A3"):
                 kept.pop(label, None)
             if slices is None:

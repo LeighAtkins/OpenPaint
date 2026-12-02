@@ -55,6 +55,8 @@ export interface LocalPredictResponse {
     candidates: number;
     applied: string[];
     panel?: [number, number][] | null;
+    panelLabels?: string[];
+    extraPanels?: [number, number][][];
   };
   originalTemplate?: string | null;
   unresolvedLabels?: string[];

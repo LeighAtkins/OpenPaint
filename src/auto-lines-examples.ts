@@ -21,7 +21,7 @@ type Work = {
   ran: boolean;
   reviewGuide?: string | null;
   unresolved?: string[];
-  registeredFace?: { labels: string[]; points: Pt[] };
+  registeredFace?: { labels: string[]; points: Pt[]; extraPanels?: Pt[][] };
 };
 const references: Record<string, [string, string]> = {
   'visible-face': ['Visible panel spans', '/auto-lines-examples/visible-face.svg'],
@@ -119,8 +119,8 @@ function render() {
   const face = work.registeredFace;
   const showFace = !!picked && !!face && face.labels.includes(picked.label);
   if (showFace) {
-    draw('polygon', {
-      points: face.points.join(' '),
+    for (const polygon of [face.points, ...(face.extraPanels ?? [])]) draw('polygon', {
+      points: polygon.join(' '),
       fill: '#13a98b',
       'fill-opacity': 0.14,
       stroke: '#077860',
@@ -567,7 +567,8 @@ run.onclick = async () => {
       unresolved: data.unresolvedLabels,
       registeredFace: data.vectorFaceEvidence?.panel?.length
         ? {
-            labels: data.vectorFaceEvidence.applied,
+            labels: data.vectorFaceEvidence.panelLabels ?? data.vectorFaceEvidence.applied,
+            extraPanels: data.vectorFaceEvidence.extraPanels?.map(ring => ring.map(([x, y]): Pt => [1000 * x, 1000 * y])),
             points: data.vectorFaceEvidence.panel.map(([x, y]) => [1000 * x, 1000 * y]),
           }
         : undefined,

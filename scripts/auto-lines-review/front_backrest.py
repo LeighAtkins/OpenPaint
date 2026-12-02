@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 
-def backrest_slices(edges, detections, seat, vectors=None):
+def backrest_slices(edges, detections, seat, vectors=None, face_out=None):
     """Return supported slices, or None when the seat/back junction is unverified."""
     if not seat:
         return {}
@@ -71,6 +71,12 @@ def backrest_slices(edges, detections, seat, vectors=None):
         below = [np.flatnonzero(part[:, cx]) for part_cls, part in masks if part_cls == 3]
         if any(len(col) and abs(col[0] - ys[-1]) < 0.065 * span for col in below):
             return None
+    if face_out is not None and source.startswith("Baidu"):
+        contours, _ = cv2.findContours(back, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+            polygon = cv2.approxPolyDP(contour, max(0.7, 0.001 * span), True)[:, 0]
+            if len(polygon) >= 3:
+                face_out.append((polygon / size).round(6).tolist())
     center_column = np.flatnonzero(back[:, cx])
     if not len(center_column):
         return {}

@@ -174,7 +174,8 @@ class Review:
                                             if line["label"] == f'{label}{inst["index"]+1}'
                                         ]) for inst in result["cushionInstances"]
                                     ]
-                            fit = review_fit(rgb, result, detections, vector_faces=vectors, cushion_members=members)
+                            backrest_face = []
+                            fit = review_fit(rgb, result, detections, vector_faces=vectors, cushion_members=members, backrest_face=backrest_face)
                             if vectors:
                                 def face_overlay(faces):
                                     im = Image.fromarray(rgb)
@@ -215,9 +216,14 @@ class Review:
                                         panel = np.concatenate(registered[0]).round(6).tolist()
                                         events.put(dict(stage="Photo-registered Baidu face",
                                             detail=guide,image=face_overlay([np.concatenate(registered[0])])))
+                                back_labels = [key for key in applied if key in ("A1", "A3")] if backrest_face else []
+                                if back_labels:
+                                    events.put(dict(stage="Registered backrest face", detail=", ".join(back_labels),
+                                                    image=face_overlay(backrest_face)))
+                                    panel = backrest_face[0]
                                 result["vectorFaceEvidence"]=dict(redraw=vectors["redraw"],
                                     candidates=len(vectors["faces"]),applied=applied,
-                                    panel=panel)
+                                    panel=panel, panelLabels=back_labels or applied, extraPanels=backrest_face[1:] if back_labels else [])
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
                             result["reviewFitVersion"] = 19
