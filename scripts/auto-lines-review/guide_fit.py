@@ -7,6 +7,8 @@ the view. Guide selection uses model landmarks, arm style and image edges.
 import cv2
 import numpy as np
 
+from cap_contact import apron_piping, shared_lower_edge
+
 GUIDES = {
     "square-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 D"),
     "rolled-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 C5 D E1"),
@@ -1203,6 +1205,62 @@ def rolled_cap_width(rgb, detections, lines):
 
 
 
+def rolled_panel_contact(rgb, detections, raw):
+    """Recover a rolled stem where it meets or shares piping with the seat base."""
+    if not all(k in raw for k in ("C1", "C3", "B1", "A4")):
+        return None
+    size = np.array(rgb.shape[:2][::-1])
+    crown = endpoints(raw["C1"]).mean(axis=0) * size
+    arms = [poly for cls, conf, poly in detections if cls in (0, 1) and conf >= .45]
+    if not arms:
+        return None
+    owner = max(arms, key=lambda poly: cv2.pointPolygonTest(poly, tuple(crown), True))
+    if cv2.pointPolygonTest(owner, tuple(crown), True) < -.014 * size.min():
+        return None
+
+    arm = np.zeros(rgb.shape[:2], np.uint8)
+    apron = np.zeros_like(arm)
+    seat = np.zeros_like(arm)
+    cv2.fillPoly(arm, [np.int32(owner)], 1)
+    for cls, conf, poly in detections:
+        if cls in (2, 3) and conf >= .30:
+            cv2.fillPoly(seat, [np.int32(poly)], 1)
+            if cls == 3 and conf >= .32:
+                cv2.fillPoly(apron, [np.int32(poly)], 1)
+    if not seat.any():
+        return None
+    rail = endpoints(raw["C3"]) * size
+    mirror = crown[0] > size[0]/2
+    if mirror:
+        rgb, arm, apron, seat = (np.ascontiguousarray(a[:, ::-1]) for a in (rgb, arm, apron, seat))
+        rail[:, 0] = size[0]-1-rail[:, 0]
+    x, _, width, _ = cv2.boundingRect(arm)
+    if x < .008*size[0] or x+width > .65*size[0] or not .024*size[0] < np.ptp(rail[:, 0]) < .20*size[0]:
+        return None
+    edges = Edges(rgb)
+    if not len(edges.lines):
+        return None
+    path = shared_lower_edge(edges, arm, seat, rail)
+    source = "cap edge in contact with adjoining seat panel"
+    if path is None and apron.any():
+        path = apron_piping(edges, arm, apron, rail)
+        source = "apron piping between photographed stem walls"
+    if path is None:
+        return None
+    path = np.asarray(path, dtype=float)
+    if mirror:
+        path[:, 0] = size[0]-1-path[:, 0]
+    path /= size
+    if not np.isfinite(path).all() or path.min() < 0 or path.max() > 1 or len(path) < 2:
+        return None
+    (x1, y1), (x2, y2) = path[[0, -1]].tolist()
+    line = dict(label="C2", x1=x1, y1=y1, x2=x2, y2=y2, isCurve=len(path)>2, geometrySource=source)
+    if line["isCurve"]:
+        line["curvePoints"] = path.tolist()
+    return line
+
+
+
 def review_fit(rgb, result, detections=()):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
@@ -1279,9 +1337,12 @@ def review_fit(rgb, result, detections=()):
         evidence = {line["label"] for line in routes}
         routes = [line for line in routes if line["label"] != "C2"]
         missing = [label for label in missing if label != "C2"]
+        raw = {line["label"]: line for line in result["lines"]}
         width = None
         if {"C1", "C3", "B1"} <= evidence:
-            width = rolled_cap_width(rgb, detections, {line["label"]: line for line in result["lines"]})
+            width = rolled_cap_width(rgb, detections, raw)
+        if width is None and "B1" in evidence:
+            width = rolled_panel_contact(rgb, detections, raw)
         if width is None:
             missing.append("C2")
         else:

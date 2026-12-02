@@ -17,6 +17,8 @@ from modal_sofa_lines import image, vol
 app = modal.App("sofapaint-review-trace")
 image = image.add_local_file(Path(__file__).with_name("guide_fit.py"), remote_path="/app/guide_fit.py")
 
+image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_path="/app/cap_contact.py")
+
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
 class Review:
     @modal.enter(snap=True)
@@ -130,7 +132,7 @@ class Review:
                             fit = review_fit(rgb, result, detections)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 9
+                            result["reviewFitVersion"] = 10
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None
