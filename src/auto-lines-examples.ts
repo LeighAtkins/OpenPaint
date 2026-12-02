@@ -10,6 +10,8 @@ type Line = {
   curve: boolean;
   hiddenFrom?: number;
   geometrySource?: string;
+  baseLabel?: string;
+  cushionIndex?: number;
 };
 type Work = {
   fitVersion?: number;
@@ -88,6 +90,8 @@ function incoming(line: any): Line {
     curve: !!curve,
     hiddenFrom: line.hiddenFrom,
     geometrySource: line.geometrySource,
+    baseLabel: line.baseLabel,
+    cushionIndex: line.cushionIndex,
   };
 }
 function route(line: Line) {
@@ -104,10 +108,14 @@ function draw(name: string, attrs: Record<string, string | number>) {
   svg.append(node);
   return node;
 }
+const defaultHelp = el('help').textContent;
 function render() {
   svg.replaceChildren();
   el('labels').replaceChildren();
   const picked = work.lines[selected];
+  el('help').textContent = picked?.cushionIndex !== undefined
+    ? `Cushion ${picked.cushionIndex + 1} · Guide ${picked.baseLabel}. Drag a handle to adjust the line.`
+    : defaultHelp;
   const face = work.registeredFace;
   const showFace = !!picked && !!face && face.labels.includes(picked.label);
   if (showFace) {
@@ -175,6 +183,8 @@ function render() {
     label.textContent = line.label;
     const button = document.createElement('button');
     button.textContent = line.label;
+    if (line.cushionIndex !== undefined)
+      button.title = `Cushion ${line.cushionIndex + 1} · guide ${line.baseLabel}`;
     button.setAttribute('aria-pressed', String(i === selected));
     button.onclick = () => {
       stopPlayback();
@@ -324,7 +334,7 @@ function openExample(example: Example) {
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
       const untouchedOldPrediction =
         saved.ran &&
-        saved.fitVersion !== 17 &&
+        saved.fitVersion !== 18 &&
         JSON.stringify(saved.lines) === JSON.stringify(saved.original);
       if (!untouchedOldPrediction) work = saved;
     }
@@ -335,7 +345,7 @@ function openExample(example: Example) {
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.fitVersion !== 17
+    : work.fitVersion !== 18
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>

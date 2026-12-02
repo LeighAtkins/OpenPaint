@@ -821,8 +821,10 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
         pass
     partial_box = guide == "boxed" and not paths and {"A", "B"} <= lines.keys()
     if partial_box:
-        paths = box_face_paths(rgb, result.get("cushionInstances", []), endpoints(lines["A"]),
-                               endpoints(lines["B"]), edges, detections)
+        instances = result.get("cushionInstances", [])
+        paired_box = len(instances) > 1 and all(i.get("svgCode") == "CC-BE" for i in instances)
+        paths = box_face_paths(rgb, instances, endpoints(lines["A"]),
+                               endpoints(lines["B"]), edges, detections, paired_box)
     out = []
     for label in labels:
         if label not in paths:
@@ -1311,11 +1313,53 @@ def rolled_panel_contact(rgb, detections, raw):
 
 
 
-def review_fit(rgb, result, detections=(), vector_faces=None):
+def fit_box_instances(rgb, result, detections, members):
+    instances = result.get("cushionInstances", [])
+    if len(instances) < 2 or any(i.get("svgCode") != "CC-BE" for i in instances):
+        return None
+    if not members or len(members) != len(instances):
+        return None
+    routes, missing = [], []
+    boxes = [np.reshape(i["bbox"], (2, 2)) for i in instances]
+    for i, (instance, box, member) in enumerate(zip(instances, boxes, members)):
+        if instance["index"] != i or member["index"] != i:
+            return None
+        for other in boxes[:i]:
+            overlap = np.maximum(
+                0, np.minimum(box[1], other[1]) - np.maximum(box[0], other[0])
+            )
+            if np.prod(overlap) > 0.08 * min(
+                np.prod(box[1] - box[0]), np.prod(other[1] - other[0])
+            ):
+                return None
+        seed = next((line for line in member["lines"] if line["label"] == "A"), None)
+        if seed is None:
+            missing.extend(f"{label}{i + 1}" for label in "ABCD")
+            continue
+        center = endpoints(seed).mean(axis=0)
+        if np.any(center < box[0] - 0.03) or np.any(center > box[1] + 0.03):
+            return None
+        fitted, absent = fit_guide(
+            rgb, dict(result, lines=member["lines"]), "boxed", detections=detections
+        )
+        for line in fitted:
+            label = line["label"]
+            routes.append(
+                dict(line, label=f"{label}{i + 1}", baseLabel=label, cushionIndex=i)
+            )
+        missing.extend(f"{label}{i + 1}" for label in absent)
+    return ("boxed", routes, missing) if routes else None
+
+
+def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=None):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
     side_hem = None
     if view == "cushion":
+        if result.get("activeTemplate") == "cw:CC-BE/cushion" and cushion_members:
+            group = fit_box_instances(rgb, result, detections, cushion_members)
+            if group:
+                return group
         guide = "rounded-t" if result.get("activeTemplate") == "cw:CC-RT/cushion" else "bolster"
         routes, missing = fit_guide(rgb, result, guide, detections=detections)
         if not routes and result.get("activeTemplate") == "cw:CC-BE/cushion":

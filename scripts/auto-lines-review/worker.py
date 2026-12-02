@@ -161,7 +161,20 @@ class Review:
                             detections = []
                             if prediction is not None and prediction.masks is not None:
                                 detections = list(zip(prediction.boxes.cls.cpu().tolist(), prediction.boxes.conf.cpu().tolist(), prediction.masks.xy))
-                            fit = review_fit(rgb, result, detections, vector_faces=vectors)
+                            members = None
+                            if (result.get("view") == "cushion" and len(result.get("cushionInstances", [])) > 1
+                                    and payload.get("cushionIndex") in (None, "all")):
+                                # The predictor keeps the individual landmark seeds before it
+                                # collapses cushions of one shape into a representative.
+                                members = entry.get("raw_by_key", {}).get(("cush", ""))
+                                if not members and result.get("activeCushionIndex") == "all":
+                                    members = [
+                                        dict(index=inst["index"], lines=[
+                                            dict(line, label=label) for label in "ABCD" for line in result["lines"]
+                                            if line["label"] == f'{label}{inst["index"]+1}'
+                                        ]) for inst in result["cushionInstances"]
+                                    ]
+                            fit = review_fit(rgb, result, detections, vector_faces=vectors, cushion_members=members)
                             if vectors:
                                 def face_overlay(faces):
                                     im = Image.fromarray(rgb)
@@ -175,7 +188,7 @@ class Review:
                                     detail=f'{len(vectors["faces"])} candidate faces',
                                     image=face_overlay(f["points"] for f in vectors["faces"])))
                                 guide = {"side":"square-side","back":"square-back","cushion":"boxed"}.get(result["view"])
-                                if guide=="boxed" and (not fit or fit[0]!="boxed"):
+                                if guide=="boxed" and (not fit or fit[0]!="boxed" or any("cushionIndex" in line for line in fit[1])):
                                     guide=None
                                 if fit and fit[0]=="sloped-side":
                                     guide=None
@@ -207,7 +220,7 @@ class Review:
                                     panel=panel)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 17
+                            result["reviewFitVersion"] = 18
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None

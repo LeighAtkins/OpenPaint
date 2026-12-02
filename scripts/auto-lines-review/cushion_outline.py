@@ -33,3 +33,63 @@ def owned_outline(rgb, size, bbox, owner, radius=5):
         return None
 
     return poly
+
+
+def texture_outline(rgb, owner):
+    """Distinguish a smooth sewn cushion from a textured background at a soft corner."""
+    x, y, width, height = cv2.boundingRect(np.int32(owner))
+    radius = max(6, round(0.065 * min(width, height)))
+    start = np.maximum([0, 0], np.array([x, y]) - radius - 2)
+    end = np.minimum(rgb.shape[1::-1], np.array([x + width, y + height]) + radius + 2)
+    crop = rgb[start[1] : end[1], start[0] : end[0]]
+    if min(crop.shape[:2]) < 32:
+        return None
+    mask = np.zeros(crop.shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.int32(owner - start)], 1)
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1)
+    )
+    band = cv2.dilate(mask, kernel)
+    core = cv2.erode(mask, kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    lab = cv2.cvtColor(crop, cv2.COLOR_RGB2LAB).astype(np.float32)
+    luma = lab[:, :, 0]
+    sigma = max(2.0, 0.006 * min(width, height))
+    smooth = cv2.GaussianBlur(luma, (0, 0), sigma)
+    weave = cv2.GaussianBlur(abs(luma - smooth), (0, 0), sigma)
+    interior = weave[core > 0]
+    surround = weave[(band > 0) & (mask == 0)]
+    if (
+        not len(interior)
+        or not len(surround)
+        or np.quantile(interior, 0.8) * 1.6 >= np.median(surround)
+    ):
+        return None
+    features = np.uint8(
+        np.stack(
+            [
+                smooth,
+                np.clip(8 * weave, 0, 255),
+                np.clip((lab[:, :, 1] + lab[:, :, 2] - 240) * 3 + 70, 0, 255),
+            ],
+            axis=-1,
+        )
+    )
+    region = np.where(
+        core,
+        cv2.GC_FGD,
+        np.where(mask, cv2.GC_PR_FGD, np.where(band, cv2.GC_PR_BGD, cv2.GC_BGD)),
+    ).astype(np.uint8)
+    if not np.any(region == cv2.GC_BGD):
+        return None
+    cv2.setRNGSeed(0)
+    cv2.grabCut(
+        features,
+        region,
+        None,
+        np.zeros((1, 65)),
+        np.zeros((1, 65)),
+        3,
+        cv2.GC_INIT_WITH_MASK,
+    )
+    contours = cv2.findContours(region % 2, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
+    return max(contours, key=cv2.contourArea)[:, 0] + start if contours else None
