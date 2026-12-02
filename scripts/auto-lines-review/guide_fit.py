@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from cap_contact import apron_piping, shared_lower_edge
+from rounded_t_cushion import rounded_t_paths
 
 GUIDES = {
     "square-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 D"),
@@ -16,6 +17,7 @@ GUIDES = {
     "square-back": ("back", "L1 L2 J1"),
     "boxed": ("cushion", "A B C D"),
     "bolster": ("cushion", "A B C D"),
+    "rounded-t": ("cushion", "A B C D E F"),
 }
 
 
@@ -784,7 +786,11 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
     edges = Edges(rgb)
     paths = {}
     try:
-        if guide in ("boxed", "bolster"):
+        if guide == "rounded-t":
+            instances = result.get("cushionInstances", [])
+            if len(instances) == 1:
+                paths = rounded_t_paths(rgb, instances[0], lines, edges, detections)
+        elif guide in ("boxed", "bolster"):
             instances = result.get("cushionInstances", [])
             if len(instances) == 1:
                 paths = (
@@ -1266,8 +1272,8 @@ def review_fit(rgb, result, detections=()):
     view = result["view"]
     side_hem = None
     if view == "cushion":
-        guide = "bolster"
-        routes, missing = fit_guide(rgb, result, guide)
+        guide = "rounded-t" if result.get("activeTemplate") == "cw:CC-RT/cushion" else "bolster"
+        routes, missing = fit_guide(rgb, result, guide, detections=detections)
         if not routes and result.get("activeTemplate") == "cw:CC-BE/cushion":
             guide = "boxed"
             routes, missing = fit_guide(rgb, result, guide)
