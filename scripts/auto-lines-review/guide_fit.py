@@ -665,7 +665,116 @@ def boxed(rgb, bbox, lines, edges):
     return out
 
 
-def fit_guide(rgb, result, guide, part_mask=None):
+def rear_panel_paths(lines, edges, detections):
+    """Place L1 and L2 at the corners of one photographed rear face."""
+    faces = sorted(
+        (np.float32(poly).reshape(-1, 2) for cls, conf, poly in detections
+         if cls == 4 and conf >= .35 and len(poly) >= 3),
+        key=cv2.contourArea, reverse=True,
+    )
+    if not faces or (len(faces) > 1 and cv2.contourArea(faces[1]) > .12 * cv2.contourArea(faces[0])):
+        return {}
+
+    size = edges.size
+    mask = np.zeros(edges.luma.shape, np.uint8)
+    cv2.fillPoly(mask, [np.rint(faces[0]).astype(np.int32)], 1)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    face = max(contours, key=cv2.contourArea).reshape(-1, 2).astype(np.float32)
+    height = np.ptp(face[:, 1])
+    if height < .08 * size[1]:
+        return {}
+
+    # A clear upper rail can survive an obscured lower corner. Verify the older
+    # fit against the top of this particular panel and its two descending walls.
+    try:
+        previous = frame_fit("square-back", lines, edges)
+    except (KeyError, ValueError, np.linalg.LinAlgError):
+        previous = {}
+    paths = {}
+    if "L1" in previous:
+        rail = np.asarray(sorted(previous["L1"], key=lambda point: point[0]))
+        if np.isfinite(rail).all() and rail.min() > 0 and rail.max() < 1:
+            pts = np.linspace(*rail, 81)
+            x, y = np.clip(np.rint(pts * size), 0, size - 1).astype(int).T
+            near_top = np.abs(mask[:, x].argmax(axis=0) - y)
+            walls = [np.flatnonzero(mask[min(size[1]-1, int(v+.09*height))]) for v in y[[0,-1]]]
+            if (all(len(wall) for wall in walls)
+                    and max(abs(walls[0][0]-x[0]), abs(walls[1][-1]-x[-1])) < .06*height
+                    and np.quantile(near_top, .95) < .06*height
+                    and min(edges.support(part) for part in np.array_split(pts, 12)) >= .85):
+                paths["L1"] = rail
+
+    hull = cv2.convexHull(face)
+    corners = cv2.approxPolyDP(hull, .032 * cv2.arcLength(hull, True), True).reshape(-1, 2)
+    if len(corners) != 4:
+        return paths
+    top, bottom = np.split(corners[np.argsort(corners[:, 1])], 2)
+    corners = np.concatenate([top[np.argsort(top[:, 0])], bottom[np.argsort(-bottom[:, 0])]])
+    height = bottom[:, 1].mean() - top[:, 1].mean()
+    if height <= .08 * size[1]:
+        return paths
+
+    ring = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        delta = b - a
+        length = np.linalg.norm(delta)
+        if length < 3:
+            return paths
+        unit = delta / length
+        along = (face - a) @ unit / length
+        offset = (face - a) @ np.array([-unit[1], unit[0]])
+        near = face[(along > .03) & (along < .97) & (np.abs(offset) < .09 * height)]
+        if len(near) < 6:
+            return paths
+        vx, vy, x, y = cv2.fitLine(near, cv2.DIST_HUBER, 0, .01, .01).ravel()
+        axis, origin = np.array([vx, vy]), np.array([x, y])
+        seed = np.array([origin + axis * ((point-origin) @ axis) for point in (a, b)])
+        # Score whole edges. A strong short fragment alone cannot set a corner.
+        limit = .075 * height
+        shifts = np.linspace(-limit, limit, 19)
+        offsets = np.array(np.meshgrid(shifts, shifts)).reshape(2, -1).T
+        candidates = seed + offsets[:, :, None] * np.array([-vy, vx])
+        probes = np.linspace(candidates[:, 0], candidates[:, 1], 73, axis=1)
+        x, y = np.clip(np.rint(probes), 0, size-1).astype(int).transpose(2, 0, 1)
+        cost = np.minimum(edges.distance[y, x] / max(1.5, .005*height), 5).mean(axis=1)
+        cost += .4 * np.abs(offsets).mean(axis=1) / limit
+        ring.append(candidates[cost.argmin()] / size)
+    try:
+        quad = np.array([intersection(ring[i-1], ring[i]) for i in range(4)])
+    except (ValueError, np.linalg.LinAlgError):
+        return paths
+    if (quad.min() < .007 or quad.max() > .993
+            or np.max(np.linalg.norm(quad * size - corners, axis=1)) > .25 * height):
+        return paths
+
+    # A notch between two separate back sections can disappear in the part
+    # mask. Require the upper tape to have continuous local photo evidence.
+    x, y = np.rint(np.linspace(quad[0], quad[1], 101)[8:-8] * size).astype(int).T
+    if edges.distance[y, x].max() > max(3., .018*height):
+        return paths
+
+    deviations = []
+    for a, b in zip(quad, np.roll(quad, -1, axis=0)):
+        samples = np.linspace(a, b, 81)
+        distance = [abs(cv2.pointPolygonTest(face, tuple(p), True)) for p in samples*size]
+        deviations.append(np.quantile(distance, .95))
+        if min(edges.support(group) for group in np.array_split(samples, 6)) < .52:
+            return paths
+    if max(deviations) > max(4, .09*height) or sum(d > max(4, .055*height) for d in deviations) > 1:
+        return paths
+
+    for label, route in (("L1", quad[[0, 1]]), ("L2", quad[[3, 2]])):
+        if label in previous:
+            old = np.array(sorted(previous[label], key=lambda point: point[0]))
+            if np.max(np.linalg.norm((route-old)*size, axis=1)) <= .04*height:
+                route = old
+        paths[label] = route
+    paths["J1"] = [paths[label].mean(axis=0) for label in ("L1", "L2")]
+    return paths
+
+
+
+def fit_guide(rgb, result, guide, part_mask=None, detections=()):
     if guide not in GUIDES or result["view"] != GUIDES[guide][0]:
         return None
     labels = GUIDES[guide][1].split()
@@ -681,6 +790,8 @@ def fit_guide(rgb, result, guide, part_mask=None):
                     if guide == "bolster"
                     else boxed(rgb, instances[0]["bbox"], lines, edges)
                 )
+        elif guide == "square-back":
+            paths = rear_panel_paths(lines, edges, detections)
         else:
             paths = frame_fit(guide, lines, edges)
     except (KeyError, ValueError, cv2.error, np.linalg.LinAlgError):
@@ -1020,6 +1131,78 @@ def square_cap_height(rgb, detections, crown, seat_junction=None):
                 isCurve=len(points)>2, curvePoints=points.tolist(), geometrySource="outside front cap edge")
 
 
+def rolled_cap_width(rgb, detections, lines):
+    """Find an observed transverse seam between the two walls of the arm stem."""
+    if not all(k in lines for k in ("C1", "C3", "B1")):
+        return None
+    edges = Edges(rgb)
+    size = edges.size
+    rail = endpoints(lines["C3"]) * size
+    rail = rail[np.argsort(rail[:, 0])]
+    width = rail[1, 0] - rail[0, 0]
+    if width < .018 * size[0] or abs(rail[1, 1]-rail[0, 1]) > .7 * width:
+        return None
+    crown = tuple(endpoints(lines["C1"]).mean(axis=0) * size)
+    arms = [poly for cls, conf, poly in detections if cls in (0, 1) and conf >= .45]
+    if not arms or not len(edges.lines):
+        return None
+    owner = max(arms, key=lambda poly: cv2.pointPolygonTest(poly, crown, True))
+    tolerance = max(3, .06*width)
+    if cv2.pointPolygonTest(owner, crown, True) < -tolerance:
+        return None
+
+    segments = np.asarray(edges.lines)*size
+    delta = segments[:, 1]-segments[:, 0]
+    mid = segments.mean(axis=1)
+    walls = segments[(abs(delta[:, 0]) < .6*abs(delta[:, 1])) & (abs(delta[:, 1]) > .16*width)
+                    & (abs(mid[:, 0]-rail[:, 0].mean()) < 1.2*width)]
+    seams = segments[(abs(delta[:, 1]) < .24*abs(delta[:, 0])) & (abs(delta[:, 0]) > .30*width)
+                    & (abs(mid[:, 1]-rail[:, 1].mean()) < .52*width)]
+    best, best_score = None, np.inf
+    for seam in seams:
+        limits = np.sort(seam[:, 0])
+        if min(limits[1], rail[1, 0])-max(limits[0], rail[0, 0]) <= 0:
+            continue
+        choices = [[], []]
+        for wall in walls:
+            junction = intersection(seam, wall)
+            hi, lo = wall[np.argsort(wall[:, 1])]
+            gap = max(0, junction[1]-lo[1])/width
+            if gap > .55 or lo[1] > junction[1]+1.45*width or hi[1] > junction[1]-.12*width:
+                continue
+            for i, point in enumerate(rail):
+                dx = abs(point[0]-junction[0])/width
+                if dx <= .31:
+                    choices[i].append((dx+.45*gap, junction))
+        for s1, a in choices[0]:
+            for s2, b in choices[1]:
+                length = b[0]-a[0]
+                if not .52*width < length < 1.45*width:
+                    continue
+                overlap = max(0, min(limits[1], b[0])-max(limits[0], a[0])) / length
+                if overlap < .52:
+                    continue
+                points = np.linspace(a, b, 41)
+                if points.min() < 0 or (points/size).max() >= 1:
+                    continue
+                x, y = np.clip(np.rint(points), 0, size-1).astype(int).T
+                distance = edges.distance[y, x]
+                if distance.mean() > max(1.7, .021*width) or distance.max() > max(4, .075*width):
+                    continue
+                if any(cv2.pointPolygonTest(owner, tuple(p), True) < -tolerance for p in points):
+                    continue
+                score = (s1+s2+.30*(1-overlap)+.30*abs(points[:, 1].mean()-rail[:, 1].mean())/width
+                         +.25*distance.mean()/max(1., .02*width))
+                if score < best_score:
+                    best, best_score = np.array([a, b])/size, score
+    if best is None:
+        return None
+    (x1, y1), (x2, y2) = best.tolist()
+    return dict(label="C2", x1=x1, y1=y1, x2=x2, y2=y2, isCurve=False,
+                geometrySource="transverse seam between rolled arm stem edges")
+
+
+
 def review_fit(rgb, result, detections=()):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
@@ -1053,7 +1236,7 @@ def review_fit(rgb, result, detections=()):
         if not guide:
             routes = []
         else:
-            routes, missing = fit_guide(rgb, result, guide)
+            routes, missing = fit_guide(rgb, result, guide, detections=detections)
         if guide == "square-side" and not {"F3", "G1", "G2"}.issubset(
             l["label"] for l in routes
         ):
@@ -1092,6 +1275,17 @@ def review_fit(rgb, result, detections=()):
                 missing.append("C2")
             else:
                 routes.append(height)
+    if guide == "rolled-front" and routes:
+        evidence = {line["label"] for line in routes}
+        routes = [line for line in routes if line["label"] != "C2"]
+        missing = [label for label in missing if label != "C2"]
+        width = None
+        if {"C1", "C3", "B1"} <= evidence:
+            width = rolled_cap_width(rgb, detections, {line["label"]: line for line in result["lines"]})
+        if width is None:
+            missing.append("C2")
+        else:
+            routes.append(width)
     if not routes and view in ("side","back","cushion"):
         classes = {"side":(0,1),"back":(4,), "cushion":(2,3)}[view]
         routes = surface_spans(rgb,detections,classes,result.get("cushionInstances") if view=="cushion" else None)
