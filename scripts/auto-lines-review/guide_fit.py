@@ -791,6 +791,13 @@ def surface_spans(rgb, detections, classes, instances=None):
         if area < 0.035 * size.prod():
             continue
         x, y, w, h = cv2.boundingRect(poly)
+        if classes == (3,4):
+            # Recover only a low hem on an unlabelled side panel. The top of
+            # a back cushion above the foreground arm is also classed as body.
+            foreground = [p for _,conf,p in detections if conf >= 0.35 and len(p)>=3]
+            lowest = max(np.quantile(p[:,1],0.96) for p in foreground)
+            if w < max(0.28*size[0],1.05*h) or y+h < lowest - 0.055*size[1]:
+                continue
         if classes == (0,1) and w < 0.8*h:
             continue  # A narrow arm cap cannot establish the outer side span.
         if classes == (2,3) and cls == 3 and not instances:
@@ -842,7 +849,7 @@ def surface_spans(rgb, detections, classes, instances=None):
         edge = fabric_edge(poly, edges, classes == (2,3))
         if edge:
             boundary.append(edge)
-    if classes in ((0,1),(4,)):
+    if classes in ((0,1),(4,),(3,4)):
         # Follow the bottom of the owning panel where a long coherent hem
         # is visible. This also works for curved and non-rectangular sides.
         x,y,w,h = cv2.boundingRect(poly)
@@ -860,7 +867,7 @@ def surface_spans(rgb, detections, classes, instances=None):
                 if path is not None and path.min()>=0 and path.max()<=1:
                     a,b=path[[0,-1]]
                     boundary.append(dict(label="Hem",x1=float(a[0]),y1=float(a[1]),x2=float(b[0]),y2=float(b[1]),isCurve=True,curvePoints=path[::3].tolist()+[b.tolist()],geometrySource="visible lower panel edge"))
-    if cv2.contourArea(poly) < 0.83 * cv2.contourArea(hull):
+    if classes == (3,4) or cv2.contourArea(poly) < 0.83 * cv2.contourArea(hull):
         return boundary
     quad = None
     for epsilon in (0.018, 0.025, 0.035, 0.045, 0.055):
@@ -968,6 +975,8 @@ def review_fit(rgb, result, detections=()):
         routes = surface_spans(rgb,detections,classes,result.get("cushionInstances") if view=="cushion" else None)
         if side_hem and not any(l["label"]=="Hem" for l in routes):
             routes.append(side_hem)
+        if view == "side" and not routes:
+            routes = surface_spans(rgb,detections,(3,4))
         guide = "visible-face"
         missing = [k for k in ("Span","Across") if not any(l["label"]==k for l in routes)]
     if not routes:
