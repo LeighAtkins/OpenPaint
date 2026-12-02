@@ -26,7 +26,7 @@ def _smooth(path, sigma=2):
     return cv2.GaussianBlur(padded, (1, 13), 0, sigmaY=sigma)[6:-6]
 
 
-def _photo_seam(edges, seed, radius):
+def _photo_seam(edges, seed, radius, arm_clearance=None):
     # Low-pass the weave first. Score contrast across the seam, with an
     # offset penalty and continuity between neighboring cross-sections.
     seed = _smooth(seed)
@@ -43,6 +43,14 @@ def _photo_seam(edges, seed, radius):
     a, center, b = [intensities(j * blur * 2) for j in (-1,0,1)]
     signal = np.maximum(abs(b-a), (a+b)/2-center)
     cost = 0.15 * abs(offsets) - np.minimum(signal, 42) * 0.32
+    if arm_clearance is not None:
+        distance, margin = arm_clearance
+        px, py = np.clip(np.rint(probes), 0, size-1).astype(int).T
+        # The inner top edge separates two upholstered faces. A strong
+        # contrast against the room can otherwise win for the entire rail.
+        interior = distance[py, px].T
+        clearance = margin * np.sin(np.linspace(0, np.pi, len(seed)))[:, None]
+        cost += 15 * np.maximum(0, clearance - interior)
     penalty = (offsets[:, None] - offsets[None, :]) ** 2 * 0.7
     anchor = abs(offsets) * 2.0
     prev = cost[0] + anchor
@@ -159,6 +167,10 @@ def inner_arm_paths(edges, detections, raw, kept, guide):
         tip = ends[np.argmin(ends[:, 0]) if side else np.argmax(ends[:, 0])]
         nose = ends[1 if np.array_equal(tip, ends[0]) else 0]
         if not kept.get("C1"):
+            # An almost edge-on top cannot establish a separate inside rail
+            # from the room outline unless the transverse piping is verified.
+            if abs(start[1] - tip[1]) < 0.20 * np.linalg.norm(start - tip):
+                return out
             cap_top = min(_ends(cap, size), key=lambda q:q[1])
             if (np.linalg.norm(cap_top - nose) > 0.15 * scale
                     or edges.support(np.linspace(nose, tip, 24) / size) < 0.66):
@@ -177,6 +189,8 @@ def inner_arm_paths(edges, detections, raw, kept, guide):
     if rolled:
         add("B2", seed, "roll crown between the photographed upper profile and cap crest")
     else:
+        distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
+        margin = max(2.5, 0.032 * scale)
         path = None
         if raw.get("B2"):
             # On a straight rail the original endpoints can describe the
@@ -186,12 +200,15 @@ def inner_arm_paths(edges, detections, raw, kept, guide):
                 old = old[::-1]
             chord = np.linspace(start, tip, 55)
             if max(np.linalg.norm(old - [start, tip], axis=1)) < 0.13 * scale:
-                path = _photo_seam(edges, chord, radius)
+                path = _photo_seam(edges, chord, radius, (distance, margin))
         if path is None:
-            path = _photo_seam(edges, seed, max(3, round(0.09 * scale)))
+            path = _photo_seam(edges, seed, max(3, round(0.09 * scale)), (distance, margin))
         if path is not None:
             path[0], path[-1] = start, tip
-            if all(cv2.pointPolygonTest(owner, tuple(q), True) >= -radius for q in path):
+            x, y = np.clip(np.rint(path), 0, size-1).astype(int).T
+            interior = distance[y, x]
+            if (np.min(interior[len(path)//4:-len(path)//4]) >= 0.65 * margin
+                    and all(cv2.pointPolygonTest(owner, tuple(q), True) >= -radius for q in path)):
                 add("B2", path, "upper inner-arm edge between the back and front cap piping")
     return out
 
