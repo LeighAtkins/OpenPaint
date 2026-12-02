@@ -34,7 +34,7 @@ image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_
 image = image.add_local_file(Path(__file__).with_name("sloped_side.py"), remote_path="/app/sloped_side.py")
 image = image.add_local_file(Path(__file__).with_name("rounded_t_cushion.py"), remote_path="/app/rounded_t_cushion.py")
 
-for module in ("front_backrest.py", "cushion_outline.py", "box_cushion.py", "roll_tapes.py", "roll_outline.py", "rear_slice.py", "square_crown.py", "vector_cap.py", "vector_panel.py", "vector_faces.json", "compile_vector_faces.py"):
+for module in ("inner_arm.py", "front_backrest.py", "cushion_outline.py", "box_cushion.py", "roll_tapes.py", "roll_outline.py", "rear_slice.py", "square_crown.py", "vector_cap.py", "vector_panel.py", "vector_faces.json", "compile_vector_faces.py"):
     image = image.add_local_file(Path(__file__).with_name(module), remote_path=f"/app/{module}")
 
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
@@ -226,7 +226,7 @@ class Review:
                                     panel=panel, panelLabels=back_labels or applied, extraPanels=backrest_face[1:] if back_labels else [])
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 19
+                            result["reviewFitVersion"] = 20
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None
