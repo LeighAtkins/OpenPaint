@@ -11,6 +11,7 @@ from square_crown import square_crown
 from roll_tapes import roll_tapes
 from roll_outline import roll_outline
 from rear_slice import rear_slice
+from front_apron import apron_paths
 from inner_arm import inner_arm_paths
 from front_backrest import backrest_slices
 from vector_cap import registered_roll_base
@@ -1496,6 +1497,12 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                                    isCurve=False, geometrySource=source)
             raw = {line["label"]: line for line in result["lines"]}
             kept.update(inner_arm_paths(edges, detections, raw, kept, guide))
+            apron = apron_paths(rgb, edges, detections, raw, kept, guide)
+        else:
+            apron = {}
+        kept.pop("D", None)
+        kept.pop("C4" if guide == "square-front" else "C5", None)
+        kept.update(apron)
         routes = list(kept.values())
         missing = [label for label in GUIDES[guide][1].split() if label not in kept]
     if not routes and view in ("side","back","cushion"):
