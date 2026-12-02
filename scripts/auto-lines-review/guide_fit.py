@@ -7,6 +7,9 @@ the view. Guide selection uses model landmarks, arm style and image edges.
 import cv2
 import numpy as np
 
+from square_crown import square_crown
+from roll_tapes import roll_tapes
+from vector_cap import registered_roll_base
 from sloped_side import sloped_side_paths
 from box_cushion import box_face_paths
 from cap_contact import apron_piping, shared_lower_edge
@@ -1291,7 +1294,7 @@ def rolled_panel_contact(rgb, detections, raw):
 
 
 
-def review_fit(rgb, result, detections=()):
+def review_fit(rgb, result, detections=(), vector_faces=None):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
     side_hem = None
@@ -1373,10 +1376,44 @@ def review_fit(rgb, result, detections=()):
             width = rolled_cap_width(rgb, detections, raw)
         if width is None and "B1" in evidence:
             width = rolled_panel_contact(rgb, detections, raw)
+        if width is None and vector_faces:
+            width = registered_roll_base(vector_faces, raw.get("C1"), Edges(rgb), detections)
         if width is None:
             missing.append("C2")
         else:
             routes.append(width)
+    if guide in ("rolled-front", "square-front") and routes:
+        kept = {line["label"]: line for line in routes}
+        base = kept.get("C2")
+        crown = next((l for l in result["lines"] if l["label"] == "C1"), None)
+        checked = {}
+        if guide == "square-front":
+            labels = ("C1",)
+            if base and kept.get("C1"):
+                path = square_crown(rgb, detections, kept["C1"], base)
+                if path is not None:
+                    checked["C1"] = path
+            source = "transverse cap piping at the inner upright wall"
+        else:
+            labels = ("C1", "C3")
+            if base and crown:
+                checked = roll_tapes(rgb, detections, crown, base)
+            source = "photographed front roll and stem contact"
+            if base and base.get("geometrySource", "").startswith("Baidu"):
+                source = "Baidu cap registered to the photograph and upper piping"
+        for label in labels:
+            kept.pop(label, None)
+            path = checked.get(label)
+            if path is None:
+                continue
+            a, b = path[[0, -1]]
+            line = dict(label=label, x1=a[0], y1=a[1], x2=b[0], y2=b[1],
+                        isCurve=len(path)>2, geometrySource=source)
+            if len(path)>2:
+                line["curvePoints"] = path.tolist()
+            kept[label] = line
+        routes = list(kept.values())
+        missing = [label for label in GUIDES[guide][1].split() if label not in kept]
     if not routes and view in ("side","back","cushion"):
         classes = {"side":(0,1),"back":(4,), "cushion":(2,3)}[view]
         routes = surface_spans(rgb,detections,classes,result.get("cushionInstances") if view=="cushion" else None)

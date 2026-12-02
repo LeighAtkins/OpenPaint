@@ -34,7 +34,7 @@ image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_
 image = image.add_local_file(Path(__file__).with_name("sloped_side.py"), remote_path="/app/sloped_side.py")
 image = image.add_local_file(Path(__file__).with_name("rounded_t_cushion.py"), remote_path="/app/rounded_t_cushion.py")
 
-for module in ("cushion_outline.py", "box_cushion.py", "vector_panel.py", "vector_faces.json", "compile_vector_faces.py"):
+for module in ("cushion_outline.py", "box_cushion.py", "roll_tapes.py", "square_crown.py", "vector_cap.py", "vector_panel.py", "vector_faces.json", "compile_vector_faces.py"):
     image = image.add_local_file(Path(__file__).with_name(module), remote_path=f"/app/{module}")
 
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
@@ -109,7 +109,7 @@ class Review:
                     def show_depth(*args):
                         result = crop(*args)
                         x,y,cw,ch,w,h=result[1]
-                        events.put(dict(stage="Relative depth · cropped frame", image=thumbnail(result[2]), region=[x/w,y/h,cw/w,ch/h]))
+                        events.put(dict(stage="Relative depth Â· cropped frame", image=thumbnail(result[2]), region=[x/w,y/h,cw/w,ch/h]))
                         return result
 
                     def overlay(lines):
@@ -161,7 +161,7 @@ class Review:
                             detections = []
                             if prediction is not None and prediction.masks is not None:
                                 detections = list(zip(prediction.boxes.cls.cpu().tolist(), prediction.boxes.conf.cpu().tolist(), prediction.masks.xy))
-                            fit = review_fit(rgb, result, detections)
+                            fit = review_fit(rgb, result, detections, vector_faces=vectors)
                             if vectors:
                                 def face_overlay(faces):
                                     im = Image.fromarray(rgb)
@@ -185,7 +185,10 @@ class Review:
                                     routes,missing=fit_guide(rgb,result,guide,detections=detections)
                                     if {"F3","G1","G2"} <= {l["label"] for l in routes}:
                                         baseline=(guide,routes,missing)
-                                applied=[]
+                                applied=[line["label"] for line in fit[1] if line.get("geometrySource","").startswith("Baidu")] if fit else []
+                                if applied and fit[0]=="rolled-front":
+                                    events.put(dict(stage="Photo-registered rolled cap",detail=", ".join(applied),
+                                        image=overlay([line for line in fit[1] if line["label"] in applied])))
                                 curved=corroborate_curved_side(vectors,fit,np.array(rgb.shape[1::-1]),detections)
                                 if curved:
                                     applied=[line["label"] for line in fit[1]]
@@ -200,7 +203,7 @@ class Review:
                                     candidates=len(vectors["faces"]),applied=applied)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 14
+                            result["reviewFitVersion"] = 15
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None
