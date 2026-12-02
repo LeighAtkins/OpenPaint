@@ -920,6 +920,106 @@ def surface_spans(rgb, detections, classes, instances=None):
     return out
 
 
+def square_cap_height(rgb, detections, crown, seat_junction=None):
+    """Trace the outside of the same arm from its C1 crown to its lower corner."""
+    size = np.array([rgb.shape[1], rgb.shape[0]])
+    crown = endpoints(crown) * size
+    left = crown[:, 0].mean() < size[0] / 2
+    anchor = crown[np.argmin(crown[:, 0]) if left else np.argmax(crown[:, 0])]
+    width = np.linalg.norm(crown[1] - crown[0])
+    arms = [(cv2.pointPolygonTest(poly, tuple(anchor), True), poly)
+            for cls, confidence, poly in detections if cls in (0, 1) and confidence >= 0.45]
+    if not arms or width < 4:
+        return None
+    distance, poly = max(arms, key=lambda item: item[0])
+    if distance < -max(4, width * 0.15):
+        return None
+    mask = np.zeros(rgb.shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.int32(poly)], 1)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    y0 = int(round(anchor[1]))
+    boundary = []
+    for y in range(y0, size[1]):
+        row = np.flatnonzero(mask[y])
+        if len(row) < max(3, width * 0.28):
+            break
+        x = row[0] if left else row[-1]
+        if x <= 1 or x >= size[0] - 2:
+            return None
+        boundary.append((x, y))
+    if len(boundary) < max(width * 0.7, size[1] * 0.07):
+        return None
+    contour = np.asarray(boundary)
+    if np.linalg.norm(contour[0]-anchor) > max(4, width * 0.22):
+        return None
+    # Stop at the turn onto the bottom hem. Rounded mask corners otherwise
+    # cause the path to double back along the foot of the cap.
+    keep = np.arange(len(contour)) < int(len(contour)*0.88)
+    slope, intercept = np.polyfit(contour[keep,1],contour[keep,0],1)
+    residual = np.abs(contour[:,0] - (slope * contour[:,1]+intercept))
+    tolerance = max(3, 0.10 * width)
+    if abs(slope) > 0.8 or np.quantile(residual[keep], 0.9) > tolerance:
+        return None
+    end = np.flatnonzero((~keep) & (residual > tolerance))
+    if len(end):
+        contour = contour[:end[0]]
+    edges = Edges(rgb)
+    # Integrated upholstery can be split into arm and base detections along
+    # a continuous outside edge. Require a connected, collinear continuation
+    # in a base polygon and photo support along its whole length.
+    last_y = int(contour[-1, 1])
+    extensions = []
+    for cls, confidence, base in detections:
+        if cls != 3 or confidence < 0.6:
+            continue
+        base_mask = np.zeros_like(mask)
+        cv2.fillPoly(base_mask, [np.int32(base)], 1)
+        continuation = []
+        for y in range(last_y + 1, size[1]-2):
+            row = np.flatnonzero(base_mask[y])
+            if len(row) < width or abs((row[0] if left else row[-1])-(slope*y+intercept)) > max(tolerance,0.28*width):
+                break
+            continuation.append((row[0] if left else row[-1], y))
+        if len(continuation) < max(width*0.55, 0.04*size[1]):
+            continue
+        extension = np.asarray(continuation)
+        probe = np.linspace(contour[-1],extension[-1],32)/size
+        followed = edges.follow(probe, max(3,round(size.min()*0.007)))
+        if followed is not None and all(edges.support(part)>0.8 for part in np.array_split(followed,4)):
+            extensions.append(followed[1:]*size)
+    if extensions:
+        contour = np.vstack((contour, max(extensions,key=len)))
+    if seat_junction is not None:
+        # The seat junction supplies a search band only. Look for a continuous
+        # dark groove *across the cap* before stopping at the apron or skirt.
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(float)
+        delta = max(2, round(size.min()*0.006))
+        gray = cv2.GaussianBlur(gray,(0,0),max(0.6,delta/4))
+        along = np.linspace(0.12*width,0.82*width,28) * (1 if left else -1)
+        slopes = np.linspace(-0.32,0.32,19)[:,None]
+        junction_y = max(seat_junction["y1"],seat_junction["y2"])*size[1]
+        best_score, seam_y = 7.0, None
+        for y in np.arange(max(y0+0.5*width,junction_y-0.22*width),
+                           min(contour[-1,1]-0.2*width,junction_y+0.22*width),
+                           max(1,delta/3)):
+            xs=np.clip(np.rint(slope*y+intercept+along).astype(int),0,size[0]-1)
+            ys=np.clip(np.rint(y+slopes*along).astype(int),delta,size[1]-delta-1)
+            groove=(gray[ys-delta,xs]+gray[ys+delta,xs])*0.5-gray[ys,xs]
+            score=np.max(np.quantile(groove,0.25,axis=1))
+            if score>best_score:
+                best_score,seam_y=score,y
+        if seam_y is not None:
+            contour=contour[contour[:,1]<=seam_y]
+    seed = contour[np.linspace(0,len(contour)-1,40).astype(int)] / size
+    fitted = edges.follow(seed, max(3,round(0.007 * size.min())))
+    if fitted is None or any(edges.support(part)<0.72 for part in np.array_split(fitted,4)):
+        return None
+    points = cv2.approxPolyDP(np.float32(fitted*size),max(1,0.002*size.min()),False).reshape(-1,2)/size
+    a,b = points[[0,-1]]
+    return dict(label="C2", x1=float(a[0]), y1=float(a[1]), x2=float(b[0]), y2=float(b[1]),
+                isCurve=len(points)>2, curvePoints=points.tolist(), geometrySource="outside front cap edge")
+
+
 def review_fit(rgb, result, detections=()):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
@@ -970,6 +1070,16 @@ def review_fit(rgb, result, detections=()):
             else:
                 missing.append(line["label"])
         routes = kept
+        if guide == "square-front":
+            crown = next((l for l in routes if l["label"]=="C1"),None)
+            junction = next((l for l in routes if l["label"]=="C2"),None)
+            routes = [l for l in routes if l["label"]!="C2"]
+            height = square_cap_height(rgb,detections,crown,junction) if crown else None
+            missing = [label for label in missing if label!="C2"]
+            if height is None:
+                missing.append("C2")
+            else:
+                routes.append(height)
     if not routes and view in ("side","back","cushion"):
         classes = {"side":(0,1),"back":(4,), "cushion":(2,3)}[view]
         routes = surface_spans(rgb,detections,classes,result.get("cushionInstances") if view=="cushion" else None)
