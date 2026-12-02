@@ -1,14 +1,14 @@
 """Compile photo-paired Unlimited-SVG redraws into compact face proposals.
 
 python compile_vector_faces.py --photos DIR --redraws DIR --output FILE
-Inputs are NAME.webp and NAME-baidu.svg. Build dependencies: fonttools and Pillow.
+Inputs are NAME.webp and NAME-baidu.svg. Build dependencies: fonttools, defusedxml, numpy and Pillow.
 """
 
 import argparse
 import hashlib
 import json
 import re
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +58,10 @@ def faces(svg, photo_size):
     left, top, width, height = map(
         float, re.split(r"[ ,]+", root.attrib["viewBox"].strip())
     )
+    if width <= 0 or height <= 0 or not np.isfinite([left, top, width, height]).all():
+        raise ValueError("Invalid viewBox")
+    if len(list(root.iter())) > 5000:
+        raise ValueError("SVG element limit exceeded")
     scale = min(width / photo_size[0], height / photo_size[1])
     display = np.array(photo_size) * scale
     offset = np.array([left, top]) + ([width, height] - display) / 2
@@ -66,6 +70,8 @@ def faces(svg, photo_size):
     seen = set()
 
     def visit(node, groups, fill):
+        if len(result) >= 64 or len(groups) > 40:
+            return
         tag = node.tag.split("}")[-1]
         if tag not in ("svg", "g", "path", "ellipse", "use") or any(
             k in node.attrib
@@ -95,6 +101,8 @@ def faces(svg, photo_size):
             return
         polygons = []
         if tag == "path" and fill != "none":
+            if len(node.get("d", "")) > 32000:
+                return
             pen = OutlinePen()
             parse_path(node.get("d", ""), pen)
             # Holes/compound shapes do not describe one simple panel.

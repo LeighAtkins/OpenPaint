@@ -1,4 +1,3 @@
-import { readVectorFaces } from './modules/ui/baidu-vector-faces';
 import './styles/auto-lines-examples.css';
 import { guideUrl, showStage, tracePrediction } from './modules/ui/auto-lines-trace';
 import type { TraceEvent } from './modules/ui/auto-lines-trace';
@@ -462,7 +461,7 @@ download.onclick = () => {
 };
 const vectorFile=el<HTMLInputElement>('vectorFile');
 const importVector=el<HTMLButtonElement>('importVector');
-const importedFaces=new Map<string,{redraw:string;faces:ReturnType<typeof readVectorFaces>}>();
+const importedFaces=new Map<string,{redraw:string;svg:string}>();
 importVector.onclick=()=>{ if (!busy && !loadingCustomer) vectorFile.click(); };
 vectorFile.onchange=async ()=>{
   const file=vectorFile.files?.[0], id=current.id;
@@ -472,8 +471,10 @@ vectorFile.onchange=async ()=>{
     if(file.size>750000) throw Error('Choose a redraw smaller than 750 KB.');
     const source=await file.text();
     if(id!==current.id || busy || !photo.naturalWidth) return;
-    const faces=readVectorFaces(source,photo.naturalWidth,photo.naturalHeight);
-    importedFaces.set(id,{redraw:file.name.slice(0,120),faces});
+    const doc=new DOMParser().parseFromString(source,'image/svg+xml');
+    if(doc.documentElement.localName!=='svg' || !doc.documentElement.hasAttribute('viewBox'))
+      throw Error('Choose an SVG redraw with a viewBox.');
+    importedFaces.set(id,{redraw:file.name.slice(0,120),svg:source});
     el('status').textContent='Baidu redraw ready. Run Auto Lines to check its faces against this photo.';
   } catch(error) {el('status').textContent=String(error);}
 };

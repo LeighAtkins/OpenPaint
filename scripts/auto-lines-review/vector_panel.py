@@ -4,42 +4,6 @@ import cv2
 import numpy as np
 
 
-def imported_record(value):
-    """Validate geometry submitted by the preview before allocating image masks."""
-    if not isinstance(value, dict):
-        return None
-    name, faces = value.get("redraw"), value.get("faces")
-    if (
-        not isinstance(name, str)
-        or not isinstance(faces, list)
-        or not 1 <= len(faces) <= 64
-    ):
-        return None
-    for face in faces:
-        if (
-            not isinstance(face, dict)
-            or not isinstance(face.get("group"), str)
-            or len(face["group"]) > 120
-        ):
-            return None
-        points = face.get("points")
-        if not isinstance(points, list) or not 3 <= len(points) <= 256:
-            return None
-        try:
-            pts = np.asarray(points, dtype=float)
-        except (ValueError, TypeError, OverflowError):
-            return None
-        if (
-            pts.shape != (len(points), 2)
-            or not np.isfinite(pts).all()
-            or pts.min() < -0.06
-            or pts.max() > 1.06
-        ):
-            return None
-        face["points"] = pts.tolist()
-    return {"redraw": name[:120], "faces": faces}
-
-
 def _contour(face, size):
     points = np.asarray(face["points"], np.float32) * size
     poly = np.rint(points).astype(np.int32)

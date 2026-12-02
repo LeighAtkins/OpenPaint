@@ -16,6 +16,14 @@ sys.path.insert(0, "/mnt/c/dataset_pipeline_seg/line_pipeline/v2_pipeline/modal_
 from modal_sofa_lines import image, vol
 
 app = modal.App("sofapaint-review-trace")
+# Deploy environment dependencies: fonttools==4.59.0 and defusedxml==0.7.1.
+import importlib.util
+for package in ("fontTools","defusedxml"):
+    module=importlib.util.find_spec(package)
+    if not module or not module.origin:
+        raise RuntimeError(f"Install the deployment dependency {package}")
+    image=image.add_local_dir(Path(module.origin).parent,remote_path=f"/app/{package}",
+                              ignore=lambda p: p.is_file() and p.suffix!=".py")
 image = image.add_local_file(Path(__file__).with_name("guide_fit.py"), remote_path="/app/guide_fit.py")
 
 image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_path="/app/cap_contact.py")
@@ -23,7 +31,7 @@ image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_
 image = image.add_local_file(Path(__file__).with_name("sloped_side.py"), remote_path="/app/sloped_side.py")
 image = image.add_local_file(Path(__file__).with_name("rounded_t_cushion.py"), remote_path="/app/rounded_t_cushion.py")
 
-for module in ("cushion_outline.py", "box_cushion.py", "vector_panel.py", "vector_faces.json"):
+for module in ("cushion_outline.py", "box_cushion.py", "vector_panel.py", "vector_faces.json", "compile_vector_faces.py"):
     image = image.add_local_file(Path(__file__).with_name(module), remote_path=f"/app/{module}")
 
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
@@ -47,7 +55,8 @@ class Review:
         from PIL import Image, ImageDraw
         from serve_sofa_lines_v3 import scls
         from guide_fit import Edges, fit_guide, review_fit, routes_svg
-        from vector_panel import apply_panel, corroborate_curved_side, imported_record, register_panel
+        from vector_panel import apply_panel, corroborate_curved_side, register_panel
+        from compile_vector_faces import faces as compile_faces
         vector_cache = json.loads(Path("/app/vector_faces.json").read_text())
 
         web = FastAPI()
@@ -68,9 +77,14 @@ class Review:
             rgb = np.array(Image.open(io.BytesIO(source_bytes)).convert("RGB"))
             vectors = vector_cache.get(hashlib.sha256(source_bytes).hexdigest()) if payload.get("useVectorFaces",True) else None
             if payload.get("vectorProposal") is not None:
-                vectors=imported_record(payload["vectorProposal"])
-                if vectors is None:
-                    raise HTTPException(400,"Invalid vector face geometry")
+                proposal=payload["vectorProposal"]
+                if not isinstance(proposal,dict) or not isinstance(proposal.get("svg"),str) or len(proposal["svg"])>750000:
+                    raise HTTPException(400,"Invalid SVG redraw")
+                try:
+                    candidates=compile_faces(io.BytesIO(proposal["svg"].encode()),rgb.shape[1::-1])
+                except (ValueError,TypeError,KeyError,IndexError,ArithmeticError,SyntaxError) as err:
+                    raise HTTPException(400,"Cannot read the supplied SVG redraw") from err
+                vectors=dict(redraw=str(proposal.get("redraw","Imported SVG"))[:120],faces=candidates)
             events = queue.Queue()
 
             def compute():
@@ -155,6 +169,7 @@ class Review:
                                         pen.line(p + p[:1], fill="#15c7a6", width=2)
                                     return thumbnail(np.asarray(im))
                                 events.put(dict(stage="Baidu face proposals",
+                                    detail=f'{len(vectors["faces"])} candidate faces',
                                     image=face_overlay(f["points"] for f in vectors["faces"])))
                                 guide = {"side":"square-side","back":"square-back","cushion":"boxed"}.get(result["view"])
                                 if guide=="boxed" and (not fit or fit[0]!="boxed"):
@@ -203,4 +218,3 @@ class Review:
                     yield json.dumps(event) + "\n"
             return StreamingResponse(stream(), media_type="application/x-ndjson")
         return web
-
