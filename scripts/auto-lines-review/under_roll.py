@@ -357,4 +357,19 @@ def under_roll(rgb, detections):
     groups = np.array_split(continuing_drop - 0.35 * crown_drop, 5)
     if sum(np.median(group) <= 0 for group in groups) < 4:
         return None
+    for end in (path, path[::-1]):
+        # Require the pipe to be visible beside its wall. The wall alone
+        # survives occlusion and can otherwise draw the tape up onto the roll.
+        end_x, end_y = end[1:8].round().astype(int).T
+        margin = max(1, round(0.0035 * height))
+        probes = (end_y[:, None] + np.arange(-margin, margin + 1)).clip(
+            0, gray.shape[0] - 1
+        )
+        if np.median(response[probes, end_x[:, None]].max(axis=1)) < 4:
+            return None
+        xs, ys = end[:25].round().astype(int).T
+        depth = ys - mask[:, xs].argmax(axis=0)
+        near, inside = np.median(depth[2:9]), np.median(depth[14:25])
+        if not 0.5 * inside < near < 2 * inside:
+            return None
     return path / size
