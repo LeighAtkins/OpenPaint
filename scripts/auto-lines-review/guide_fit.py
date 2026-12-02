@@ -16,6 +16,7 @@ from inner_arm import inner_arm_paths
 from front_backrest import backrest_slices
 from vector_cap import registered_roll_base
 from sloped_side import sloped_side_paths
+from under_roll import under_roll
 from box_cushion import box_face_paths
 from cap_contact import apron_piping, shared_lower_edge
 from rounded_t_cushion import rounded_t_paths
@@ -23,6 +24,7 @@ from rounded_t_cushion import rounded_t_paths
 GUIDES = {
     "square-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 D"),
     "rolled-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 C5 D E1"),
+    "rolled-side": ("side", "F1 F2 F3 F4 G1 G2 G3 H1 H2 H3"),
     "sloped-side": ("side", "F2 G1 G2 G3 G4 H1 H2 H3 H4"),
     "square-side": ("side", "F1 F2 F3 F4 G1 G2 H1 H2 H3"),
     "square-back": ("back", "L1 L2 J1"),
@@ -810,6 +812,10 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
                     if guide == "bolster"
                     else boxed(rgb, instances[0]["bbox"], lines, edges)
                 )
+        elif guide == "rolled-side":
+            seam = under_roll(rgb, detections)
+            if seam is not None:
+                paths["G2"] = seam
         elif guide == "sloped-side":
             paths = sloped_side_paths(rgb, lines, detections, edges)
         elif guide == "square-back":
@@ -880,6 +886,8 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
             )
         if guide == "sloped-side" and label == "G2":
             line["geometrySource"] = "Guide spacing between the photographed side walls. The rear tape height is inferred."
+        if guide == "rolled-side" and label == "G2":
+            line["geometrySource"] = "Photographed seam beneath the arm roll, between the cap junction and rear wall."
         if label in partial_rear:
             line["geometrySource"] = (
                 "rear face height between photographed lip and hem" if label=="J1"
@@ -1375,7 +1383,10 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
             "front_standard": {"square": "square-front", "rolled": "rolled-front"}.get(
                 result.get("armShape")
             ),
-            "side": "sloped-side" if result.get("activeTemplate") == "cw:CS3B-SLA-SB/side" else "square-side",
+            "side": {
+                "cw:CS1L-RA-HB/side": "rolled-side",
+                "cw:CS3B-SLA-SB/side": "sloped-side",
+            }.get(result.get("activeTemplate"), "square-side"),
             "back": "square-back",
         }.get(view)
         if guide == "rolled-front":
@@ -1407,6 +1418,10 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                 if edges.support(samples) >= 0.80:
                     side_hem = dict(bottom,label="Hem",geometrySource="visible lower panel edge")
             routes = []
+        if view == "side" and not routes and guide != "rolled-side":
+            rolled, unresolved = fit_guide(rgb, result, "rolled-side", detections=detections)
+            if rolled:
+                guide, routes, missing = "rolled-side", rolled, unresolved
     if routes and view == "front_standard" and detections:
         size = np.array([rgb.shape[1],rgb.shape[0]])
         kept = []
