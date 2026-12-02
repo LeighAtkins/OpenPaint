@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from cushion_outline import owned_outline
+
 
 def rounded_t_paths(rgb, instance, lines, edges, detections):
     if instance.get("svgCode") != "CC-RT" or not {"A", "B"} <= lines.keys():
@@ -19,31 +21,8 @@ def rounded_t_paths(rgb, instance, lines, edges, detections):
         return {}
 
     _, owner = max(owners, key=lambda item: item[0])
-    # Only the narrow band on the selected instance can change membership.
-    # The crop includes known background on every available side.
-    lo = np.maximum(0, np.floor(owner.min(axis=0)).astype(int)-12)
-    hi = np.minimum(size, np.ceil(owner.max(axis=0)).astype(int)+13)
-    if np.min(hi-lo) < 32:
-        return {}
-    x, y = lo
-    crop = rgb[y:hi[1], x:hi[0]]
-    mask = np.zeros(crop.shape[:2], np.uint8)
-    cv2.fillPoly(mask, [np.int32(owner-lo)], 1)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
-    core = cv2.erode(mask, kernel)
-    band = cv2.dilate(mask, kernel)
-    region = np.where(core, cv2.GC_FGD, np.where(mask, cv2.GC_PR_FGD,
-                      np.where(band, cv2.GC_PR_BGD, cv2.GC_BGD))).astype(np.uint8)
-    if not core.any() or not np.any(region == cv2.GC_BGD):
-        return {}
-    cv2.grabCut(crop, region, None, None, None, 3, cv2.GC_INIT_WITH_MASK)
-    contours, _ = cv2.findContours(region % 2, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    if not contours:
-        return {}
-    poly = max(contours, key=cv2.contourArea).reshape(-1, 2) + lo
-    low, high = poly.min(axis=0), poly.max(axis=0)
-    if ((low < 2).any() or (high >= size-2).any()
-            or np.max(np.abs((np.stack([low, high])-bbox)/size)) > .06):
+    poly = owned_outline(rgb, size, bbox, owner)
+    if poly is None:
         return {}
 
     def midpoint(line):

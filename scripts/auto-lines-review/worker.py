@@ -21,6 +21,9 @@ image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_
 
 image = image.add_local_file(Path(__file__).with_name("rounded_t_cushion.py"), remote_path="/app/rounded_t_cushion.py")
 
+for module in ("cushion_outline.py", "box_cushion.py"):
+    image = image.add_local_file(Path(__file__).with_name(module), remote_path=f"/app/{module}")
+
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
 class Review:
     @modal.enter(snap=True)
@@ -134,7 +137,7 @@ class Review:
                             fit = review_fit(rgb, result, detections)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 11
+                            result["reviewFitVersion"] = 12
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None

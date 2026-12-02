@@ -7,6 +7,7 @@ the view. Guide selection uses model landmarks, arm style and image edges.
 import cv2
 import numpy as np
 
+from box_cushion import box_face_paths
 from cap_contact import apron_piping, shared_lower_edge
 from rounded_t_cushion import rounded_t_paths
 
@@ -805,6 +806,10 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
     except (KeyError, ValueError, cv2.error, np.linalg.LinAlgError):
         # A missing landmark cannot establish a named route.
         pass
+    partial_box = guide == "boxed" and not paths and {"A", "B"} <= lines.keys()
+    if partial_box:
+        paths = box_face_paths(rgb, result.get("cushionInstances", []), endpoints(lines["A"]),
+                               endpoints(lines["B"]), edges, detections)
     out = []
     for label in labels:
         if label not in paths:
@@ -834,13 +839,23 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
                 geometrySource="inferred cylinder wrap",
             )
         elif len(pts) > 2:
-            pts = (
-                cv2.approxPolyDP(
-                    np.float32(pts * edges.size), max(1, min(edges.size) * 0.003), False
-                ).reshape(-1, 2)
-                / edges.size
-            )
+            pieces = [pts]
+            if partial_box and label in ("A", "B") and "C" in paths:
+                # Keep the C junction as a vertex of the displayed piping.
+                mid = len(pts)//2
+                pieces = [pts[:mid+1], pts[mid:]]
+            fitted = [cv2.approxPolyDP(np.float32(piece * edges.size),
+                      max(1, min(edges.size) * .003), False).reshape(-1, 2) / edges.size
+                      for piece in pieces]
+            pts = fitted[0] if len(fitted) == 1 else np.concatenate([fitted[0], fitted[1][1:]])
             line["curvePoints"] = pts.tolist()
+        if partial_box:
+            line["geometrySource"] = {
+                "A": "photographed rear edge of selected cushion",
+                "B": "photographed front piping",
+                "C": "broad-face midpoint slice between verified rails",
+                "D": "visible piping-to-bottom gusset corner",
+            }[label]
         out.append(line)
     return out, [label for label in labels if label not in {l["label"] for l in out}]
 
@@ -1276,7 +1291,7 @@ def review_fit(rgb, result, detections=()):
         routes, missing = fit_guide(rgb, result, guide, detections=detections)
         if not routes and result.get("activeTemplate") == "cw:CC-BE/cushion":
             guide = "boxed"
-            routes, missing = fit_guide(rgb, result, guide)
+            routes, missing = fit_guide(rgb, result, guide, detections=detections)
     else:
         guide = {
             "front_standard": {"square": "square-front", "rolled": "rolled-front"}.get(
