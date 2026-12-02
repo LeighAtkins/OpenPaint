@@ -115,23 +115,6 @@ def apron_paths(rgb, edges, detections, raw, kept, guide):
     if len(candidates) != 1:
         return {}
     frame, upper, lower = candidates[0]
-    arms = []
-    for side in (0, 1):
-        anchor = seed[side]
-        owners = []
-        for cls, mask in sections:
-            if cls != side:
-                continue
-            ys, xx = np.nonzero(mask)
-            if not len(ys):
-                continue
-            # Test the arm's contact with this deck, not an arm on another sofa.
-            dist = np.min((xx - anchor[0]) ** 2 + (ys - anchor[1]) ** 2)
-            if dist < (0.11 * span) ** 2:
-                owners.append((dist, mask))
-        if not owners:
-            return {}
-        arms.append(min(owners, key=lambda v: v[0])[1])
     hem_seed = _profile(xs, lower)
     cx = xs.mean()
     depth = np.polyval(hem_seed - seed_line, cx)
@@ -169,6 +152,55 @@ def apron_paths(rgb, edges, detections, raw, kept, guide):
     panel_height = bottom - top
     if panel_height < max(5, 0.018 * span):
         return {}
+    arms = []
+    for side in (0, 1):
+        anchor = seed[side]
+        owners = []
+        for cls, mask in sections:
+            if cls != side:
+                continue
+            ys, xx = np.nonzero(mask)
+            if not len(ys):
+                continue
+            # Test the arm's contact with this deck, not an arm on another sofa.
+            dist = np.min((xx - anchor[0]) ** 2 + (ys - anchor[1]) ** 2)
+            if dist < (0.11 * span) ** 2:
+                owners.append((dist, mask))
+        arms.append(min(owners, key=lambda v: v[0])[1] if owners else None)
+    missing = [side for side, arm in enumerate(arms) if arm is None]
+    if missing:
+        # A connected arm is sometimes classified as frame. A mislabelled
+        # side must meet the same panel through its height and terminate at
+        # its hem. An arm on a sofa in the background cannot satisfy this.
+        if len(missing) != 1 or not cushion_join:
+            return {}
+        side = missing[0]
+        touching = []
+        for cls, part in sections:
+            if cls != 3 or part is frame:
+                continue
+            for fraction in (0.22, 0.50, 0.78):
+                y = round(top + fraction * panel_height)
+                base_x = np.flatnonzero(frame[y])
+                other_x = np.flatnonzero(part[y])
+                if not len(base_x):
+                    break
+                wall = base_x[-1] if side else base_x[0]
+                outside = other_x[other_x > wall] if side else other_x[other_x < wall]
+                if not len(outside) or np.min(abs(outside - wall)) > 0.028 * span:
+                    break
+                reach = np.max(abs(outside - wall))
+                if not 0.035 * span < reach < 0.45 * span:
+                    break
+                probe = int(np.median(outside))
+                column = np.flatnonzero(part[:, probe])
+                if abs(column[-1] - np.polyval(hem, probe)) > 0.19 * panel_height:
+                    break
+            else:
+                touching.append(part)
+        if len(touching) != 1:
+            return {}
+        arms[side] = touching[0]
     # Irregular draped hems need another view of the frame termination.
     if np.quantile(abs(lower - np.polyval(hem_seed, xs)), 0.94) > 0.13 * panel_height:
         return {}
