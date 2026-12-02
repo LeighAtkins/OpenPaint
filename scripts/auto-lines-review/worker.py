@@ -226,7 +226,7 @@ class Review:
                                     panel=panel, panelLabels=back_labels or applied, extraPanels=backrest_face[1:] if back_labels else [])
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 23
+                            result["reviewFitVersion"] = 24
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None

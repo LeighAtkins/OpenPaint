@@ -79,6 +79,60 @@ def _crown(rgb, mask, crown, width, height):
     return pts, rear, high
 
 
+def _wall_crown(rgb, mask, width, height):
+    """Recover a truncated rear crown from an edge connected to the outside wall."""
+    rows, cols = np.where(mask)
+    x, y = cols.min(), rows.min()
+    # Extrapolate the unobstructed middle of the rear side wall into the
+    # missing tip. Texture and the opposite arm can also form curved edges.
+    ys = np.arange(y + round(0.20 * height), y + round(0.52 * height))
+    wall = mask[ys].argmax(axis=1)
+    slope, intercept = np.polyfit(ys, wall, 1)
+    tolerance = max(3, 0.018 * width)
+    if np.max(abs(wall - (slope * ys + intercept))) > tolerance:
+        return None
+    top = max(0, y - round(0.24 * height))
+    left = max(0, x - round(0.15 * width))
+    gray = cv2.cvtColor(
+        rgb[top : y + round(0.2 * height), left : x + round(0.32 * width)],
+        cv2.COLOR_RGB2GRAY,
+    )
+    smooth = cv2.GaussianBlur(gray, (0, 0), max(1, 0.0045 * height))
+    edges = cv2.Canny(smooth, 10, 26)
+    contours = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)[0]
+    candidates = []
+    for contour in contours:
+        pts = contour.reshape(-1, 2) + [left, top]
+        if len(pts) < 0.15 * height:
+            continue
+        rear = pts[np.argmin(pts[:, 0] + 0.16 * pts[:, 1])]
+        high = pts[np.argmin(pts[:, 1])]
+        if (
+            not top + 2 < high[1] < y
+            or not 0.008 * width < high[0] - rear[0] < 0.14 * width
+            or not 0 < rear[1] - high[1] < 0.17 * height
+            or abs(rear[0] - (slope * rear[1] + intercept)) > tolerance
+        ):
+            continue
+        # Require connected edge support on both sides of the turn, including
+        # several stations aligned to the extrapolated outside wall.
+        far_y = rear[1] + np.linspace(0.025, 0.085, 5) * height
+        expected = np.column_stack([slope * far_y + intercept, far_y])
+        wall_errors = np.linalg.norm(pts[:, None] - expected, axis=2).min(axis=0)
+        if wall_errors.max() > tolerance or pts[:, 0].max() - high[0] < 0.027 * width:
+            continue
+        candidates.append((wall_errors.mean(), pts, rear, high))
+    if not candidates:
+        return None
+    _, pts, rear, high = min(candidates, key=lambda candidate: candidate[0])
+    if any(
+        np.linalg.norm(other_rear - rear) > tolerance
+        for _, _, other_rear, _ in candidates
+    ):
+        return None
+    return pts, rear, high
+
+
 def _arc(poly, start, end, n=80):
     a, b = [np.argmin(np.linalg.norm(poly - point, axis=1)) for point in (start, end)]
     forward, reverse = (b - a) % len(poly), (a - b) % len(poly)
@@ -146,7 +200,7 @@ def _panel_slices(rail, front, rear, hem, wall_direction):
     t = np.linspace(0, 1, 101)
     xx = x[0] + t * (x[-1] - x[0])
     yy = cv2.GaussianBlur(np.interp(xx, x, y)[None], (0, 0), 2.2)[0]
-    slope, offset = np.polyfit(xx[64:89], yy[64:89], 1)
+    slope, offset = np.polyfit(xx[48:75], yy[48:75], 1)
     height = front[-1, 1] - front[0, 1]
     if height < 12 or abs(wall_direction[1]) < 1:
         return {}
@@ -154,13 +208,13 @@ def _panel_slices(rail, front, rear, hem, wall_direction):
     # Locate a sustained approach to the near rail. A flat rectangular
     # arm with a detached pillow cannot establish this junction.
     close = abs(delta) < max(3, 0.025 * height)
-    candidates = [i for i in range(20, 66) if close[i : i + 12].all()]
+    candidates = [i for i in range(20, 66) if close[i : i + 8].all()]
     if not candidates or delta[8] > -0.06 * height:
         return {}
     ix = candidates[0]
     # Center the turn between first contact and a matching tangent.
     tang = np.gradient(yy, xx)
-    steady = [i for i in range(ix, 68) if np.max(abs(tang[i : i + 6] - slope)) < 0.12]
+    steady = [i for i in range(ix, 68) if np.max(abs(tang[i : i + 4] - slope)) < 0.13]
     if not steady:
         return {}
     ix = steady[0]
@@ -286,11 +340,14 @@ def sloped_side_paths(rgb, lines, detections, edges):
 
     def add_crown_routes():
         cap = _crown(oriented_rgb, mask, crown, w, h)
+        recovered_wall = cap is None
+        if recovered_wall:
+            cap = _wall_crown(oriented_rgb, mask, w, h)
         if cap is None:
             return
         poly, rear, high = cap
         # End F2 at the transition from the shallow crown to the falling rail.
-        px = np.arange(high[0], min(x + round(0.22 * w), poly[:, 0].max()))
+        px = np.arange(high[0], min(x + round(0.22 * w), poly[:, 0].max() + 1))
         top = np.full(len(px), np.nan)
         for i, col in enumerate(px):
             yy = poly[poly[:, 0] == col, 1]
@@ -300,7 +357,10 @@ def sloped_side_paths(rgb, lines, detections, edges):
         if valid.sum() <= 5:
             return
         top = np.interp(px, px[valid], top[valid])
-        end = np.flatnonzero(top > high[1] + max(1, 0.014 * h))
+        # A continuous photo edge can end just after the crown turns down.
+        # The mask-based trace needs a larger drop to clear segmentation noise.
+        drop = 0.004 if recovered_wall else 0.014
+        end = np.flatnonzero(top > high[1] + max(1, drop * h))
         if not len(end):
             return
         join = np.array([px[end[0]], top[end[0]]])
