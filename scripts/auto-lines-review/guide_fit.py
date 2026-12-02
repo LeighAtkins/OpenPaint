@@ -1038,6 +1038,18 @@ def review_fit(rgb, result, detections=()):
             "side": "square-side",
             "back": "square-back",
         }.get(view)
+        if guide == "rolled-front":
+            raw = {line["label"]: line for line in result["lines"]}
+            if all(k in raw for k in ("C1","C3","B1")):
+                # A straight crown, a transverse base-width observation and
+                # a continuous outside cap edge together support the square
+                # guide. A detached pillow arm may supply only the first two.
+                size = np.array([rgb.shape[1],rgb.shape[0]])
+                crown = np.diff(endpoints(raw["C1"])*size,axis=0)[0]
+                base = np.diff(endpoints(raw["C3"])*size,axis=0)[0]
+                if abs(crown[1]) < 0.22*abs(crown[0]) and abs(base[1]) < 0.25*abs(base[0]):
+                    if square_cap_height(rgb,detections,raw["C1"],raw["B1"]) is not None:
+                        guide = "square-front"
         if not guide:
             routes = []
         else:
