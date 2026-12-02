@@ -113,8 +113,11 @@ function render() {
   svg.replaceChildren();
   el('labels').replaceChildren();
   const picked = work.lines[selected];
-  el('help').textContent = picked?.cushionIndex !== undefined
-    ? `Cushion ${picked.cushionIndex + 1} · Guide ${picked.baseLabel}. Drag a handle to adjust the line.`
+  const selection = picked?.cushionIndex !== undefined
+    ? `Cushion ${picked.cushionIndex + 1} · Guide ${picked.baseLabel}.`
+    : picked?.label;
+  el('help').textContent = selection
+    ? [selection, picked?.geometrySource && `Original placement · ${picked.geometrySource}`, 'Drag a handle to adjust the line.'].filter(Boolean).join(' ')
     : defaultHelp;
   const face = work.registeredFace;
   const showFace = !!picked && !!face && face.labels.includes(picked.label);
@@ -334,7 +337,7 @@ function openExample(example: Example) {
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
       const untouchedOldPrediction =
         saved.ran &&
-        saved.fitVersion !== 24 &&
+        saved.fitVersion !== 25 &&
         JSON.stringify(saved.lines) === JSON.stringify(saved.original);
       if (!untouchedOldPrediction) work = saved;
     }
@@ -345,7 +348,7 @@ function openExample(example: Example) {
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.fitVersion !== 24
+    : work.fitVersion !== 25
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>

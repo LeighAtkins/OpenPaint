@@ -227,30 +227,56 @@ def _panel_slices(rail, front, rear, hem, wall_direction):
         return {}
     end = np.array([np.interp(0, signed, hem[:, axis]) for axis in (0, 1)])
     paths = {"H2": np.stack([start, end])}
-    # In the SVG the shorter cross-span begins on H2. Place each interior
-    # span at its illustrated fraction of that height, along the hem direction.
+    # Both spans end at the visible front wall. G3 starts on H2; G2
+    # continues across the whole panel to the photographed rear wall.
     across = hem[-1] - hem[0]
     if across[0] <= 0:
         return paths
-    slope = across[1] / across[0]
     face = np.float32(np.concatenate([rail, front, hem[::-1], rear[::-1]]))
+
+    def crossing(wall, center, direction):
+        values = wall[:, 1] - center[1] - direction * (wall[:, 0] - center[0])
+        hits = np.flatnonzero((values[:-1] <= 0) & (values[1:] > 0))
+        if len(hits) != 1:
+            return None
+        j = hits[0]
+        return wall[j] + (wall[j + 1] - wall[j]) * (-values[j]) / (
+            values[j + 1] - values[j]
+        )
+
     for label, fraction in (("G2", 10.2 / 92.4), ("G3", 43.8 / 92.4)):
         center = start + fraction * (end - start)
-
-        def crossing(wall):
-            values = wall[:, 1] - center[1] - slope * (wall[:, 0] - center[0])
-            hits = np.flatnonzero((values[:-1] <= 0) & (values[1:] > 0))
-            if len(hits) != 1:
-                return None
-            j = hits[0]
-            return wall[j] + (wall[j + 1] - wall[j]) * (-values[j]) / (
-                values[j + 1] - values[j]
-            )
-
-        a = crossing(rear) if label == "G2" else center
-        b = crossing(front)
+        direction = across[1] / across[0]
+        if label == "G2":
+            # Match the guide inset at H1 as well as H2. Taking only the
+            # hem direction moves G2 away from the low rail under perspective.
+            level = front[0] + fraction * (front[-1] - front[0])
+            tip = crossing(front, level, 0)
+            if tip is None or tip[0] - center[0] < 0.15 * across[0]:
+                continue
+            direction = (tip[1] - center[1]) / (tip[0] - center[0])
+        a = crossing(rear, center, direction) if label == "G2" else center
+        b = crossing(front, center, direction)
         if a is None or b is None:
             continue
+        if label == "G2":
+            # Test the independently sampled interior of the low run. Its
+            # slope must also support the extrapolation to the rear wall.
+            probes = start[0] + np.linspace(0.1, 0.8, 15) * (front[0, 0] - start[0])
+            hem_order = np.argsort(hem[:, 0])
+            upper = np.interp(probes, x, y)
+            lower = np.interp(probes, hem[hem_order, 0], hem[hem_order, 1])
+            clearance = fraction * (lower - upper)
+            if clearance.min() <= 0:
+                continue
+            target = upper + clearance
+            proposed = center[1] + direction * (probes - center[0])
+            if np.max(abs(target - proposed) / clearance) > 0.5:
+                continue
+            check_direction, offset = np.polyfit(probes - center[0], target, 1)
+            check_rear = crossing(rear, [center[0], offset], check_direction)
+            if check_rear is None or np.linalg.norm(check_rear - a) > clearance.min():
+                continue
         if all(
             cv2.pointPolygonTest(face, tuple(pt), True) >= -1
             for pt in np.linspace(a, b, 41)

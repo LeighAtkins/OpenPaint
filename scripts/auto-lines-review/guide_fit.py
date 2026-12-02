@@ -878,6 +878,8 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
                 "side-face slice between photographed boundaries" if label in ("H2", "G2", "G3")
                 else "photographed sloped side panel boundary"
             )
+        if guide == "sloped-side" and label == "G2":
+            line["geometrySource"] = "Guide spacing between the photographed side walls. The rear tape height is inferred."
         if label in partial_rear:
             line["geometrySource"] = (
                 "rear face height between photographed lip and hem" if label=="J1"
