@@ -11,6 +11,7 @@ from square_crown import square_crown
 from roll_tapes import roll_tapes
 from roll_outline import roll_outline
 from rear_slice import rear_slice
+from front_backrest import backrest_slices
 from vector_cap import registered_roll_base
 from sloped_side import sloped_side_paths
 from box_cushion import box_face_paths
@@ -1479,6 +1480,16 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
             if len(path)>2:
                 line["curvePoints"] = path.tolist()
             kept[label] = line
+        if detections:
+            slices = backrest_slices(Edges(rgb), detections, kept.get("A2"), vector_faces)
+            for label in ("A1", "A3"):
+                kept.pop(label, None)
+            if slices is None:
+                kept.pop("A2", None)
+            for label, (path, source) in (slices or {}).items():
+                a, b = path
+                kept[label] = dict(label=label, x1=a[0], y1=a[1], x2=b[0], y2=b[1],
+                                   isCurve=False, geometrySource=source)
         routes = list(kept.values())
         missing = [label for label in GUIDES[guide][1].split() if label not in kept]
     if not routes and view in ("side","back","cushion"):

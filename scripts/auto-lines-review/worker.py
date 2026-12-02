@@ -34,7 +34,7 @@ image = image.add_local_file(Path(__file__).with_name("cap_contact.py"), remote_
 image = image.add_local_file(Path(__file__).with_name("sloped_side.py"), remote_path="/app/sloped_side.py")
 image = image.add_local_file(Path(__file__).with_name("rounded_t_cushion.py"), remote_path="/app/rounded_t_cushion.py")
 
-for module in ("cushion_outline.py", "box_cushion.py", "roll_tapes.py", "roll_outline.py", "rear_slice.py", "square_crown.py", "vector_cap.py", "vector_panel.py", "vector_faces.json", "compile_vector_faces.py"):
+for module in ("front_backrest.py", "cushion_outline.py", "box_cushion.py", "roll_tapes.py", "roll_outline.py", "rear_slice.py", "square_crown.py", "vector_cap.py", "vector_panel.py", "vector_faces.json", "compile_vector_faces.py"):
     image = image.add_local_file(Path(__file__).with_name(module), remote_path=f"/app/{module}")
 
 @app.cls(image=image, gpu="T4", volumes={"/models": vol}, secrets=[modal.Secret.from_name("sofa-lines-secret")], scaledown_window=120, timeout=150, enable_memory_snapshot=True)
@@ -199,8 +199,8 @@ class Review:
                                     if {"F3","G1","G2"} <= {l["label"] for l in routes}:
                                         baseline=(guide,routes,missing)
                                 applied=[line["label"] for line in fit[1] if line.get("geometrySource","").startswith("Baidu")] if fit else []
-                                if applied and fit[0]=="rolled-front":
-                                    events.put(dict(stage="Photo-registered rolled cap",detail=", ".join(applied),
+                                if applied and fit[0] in ("square-front","rolled-front"):
+                                    events.put(dict(stage="Photo-registered front measurements",detail=", ".join(applied),
                                         image=overlay([line for line in fit[1] if line["label"] in applied])))
                                 curved=corroborate_curved_side(vectors,fit,np.array(rgb.shape[1::-1]),detections)
                                 panel = None
@@ -220,7 +220,7 @@ class Review:
                                     panel=panel)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 18
+                            result["reviewFitVersion"] = 19
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None
