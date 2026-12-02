@@ -6,5 +6,5 @@
   <g fill="#176d68"><circle cx="48" cy="115" r="4"/><circle cx="372" cy="115" r="4"/><circle cx="210" cy="38" r="4"/><circle cx="210" cy="192" r="4"/></g>
   <g font-family="system-ui,sans-serif" font-size="16" fill="#243e3b"><text x="90" y="106">Span</text><text x="219" y="76">Across</text>
   <text x="210" y="231" text-anchor="middle">Visible boundary to visible boundary</text>
-  <text x="210" y="254" text-anchor="middle" font-size="13">Hem follows the visible lower panel edge, when detected.</text></g>
+  <text x="210" y="254" text-anchor="middle" font-size="13">Edge follows the visible outline. Hem traces the lower panel.</text></g>
 </svg>

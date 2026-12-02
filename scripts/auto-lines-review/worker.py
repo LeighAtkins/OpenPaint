@@ -130,7 +130,7 @@ class Review:
                             fit = review_fit(rgb, result, detections)
                             result["originalTemplate"] = result["activeTemplate"]
                             result["reviewGuide"] = fit[0] if fit else None
-                            result["reviewFitVersion"] = 4
+                            result["reviewFitVersion"] = 5
                             result["lines"] = fit[1] if fit else []
                             result["unresolvedLabels"] = fit[2] if fit else []
                             result["activeTemplate"] = f"review:{fit[0]}" if fit else None

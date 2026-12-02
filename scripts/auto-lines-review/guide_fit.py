@@ -726,10 +726,51 @@ def fit_guide(rgb, result, guide, part_mask=None):
     return out, [label for label in labels if label not in {l["label"] for l in out}]
 
 
+def fabric_edge(poly, edges, cushion):
+    """Trace one complete visible edge between two turns of the part contour."""
+    contour = poly.reshape(-1, 2)
+    perimeter = cv2.arcLength(contour, True)
+    corners = cv2.approxPolyDP(contour, perimeter * 0.022, True).reshape(-1, 2)
+    if not 3 <= len(corners) <= 12:
+        return None
+    indices = sorted(np.argmin(np.linalg.norm(contour - point, axis=1)) for point in corners)
+    center = (contour.min(axis=0) + contour.max(axis=0)) / 2
+    height = max(1, np.ptp(contour[:, 1]))
+    best, best_score = None, 0
+    for i, start in enumerate(indices):
+        stop = indices[(i + 1) % len(indices)]
+        arc = contour[start:stop + 1] if stop > start else np.vstack((contour[start:], contour[:stop + 1]))
+        distances = np.r_[0, np.cumsum(np.linalg.norm(np.diff(arc, axis=0), axis=1))]
+        chord = np.linalg.norm(arc[0] - arc[-1])
+        if chord < max(0.13 * edges.size.min(), 0.12 * perimeter) or distances[-1] > 1.27 * chord:
+            continue
+        if not cushion and (abs(arc[-1,0]-arc[0,0]) < 0.65*chord or np.mean(arc[:,1]) > center[1]-0.13*height):
+            continue
+        t = np.linspace(0, distances[-1], 48)
+        seed = np.column_stack([np.interp(t, distances, arc[:,k]) for k in (0,1)])
+        if np.any(seed < 4) or np.any(seed > edges.size-5):
+            continue
+        seed /= edges.size
+        fitted = edges.follow(seed, max(3, round(edges.size.min()*0.009)))
+        if fitted is None or any(edges.support(part)<0.72 for part in np.array_split(fitted,4)):
+            continue
+        score = chord * edges.support(seed)
+        if score <= best_score:
+            continue
+        pts = cv2.approxPolyDP(np.float32(fitted * edges.size), max(1, edges.size.min()*0.002),False).reshape(-1,2)/edges.size
+        if np.any(pts<0) or np.any(pts>1):
+            continue
+        best_score = score
+        a,b=pts[[0,-1]]
+        best=dict(label="Edge",x1=float(a[0]),y1=float(a[1]),x2=float(b[0]),y2=float(b[1]),isCurve=len(pts)>2,curvePoints=pts.tolist(),geometrySource="photograph edge along selected component")
+    return best
+
+
 def surface_spans(rgb, detections, classes, instances=None):
     """Measure two image-supported spans on one visible segmented component."""
     size = np.array([rgb.shape[1], rgb.shape[0]])
     choices = []
+    clipped_choices = []
     for cls, confidence, poly in detections:
         if cls not in classes or confidence < 0.35 or len(poly) < 4:
             continue
@@ -757,8 +798,38 @@ def surface_spans(rgb, detections, classes, instances=None):
         if instances:
             box = np.array([x,y,x+w,y+h]) / np.tile(size,2)
             if not any(np.max(np.abs(box - inst["bbox"])) < 0.09 for inst in instances):
+                # Adjacent cushions can share a detector polygon. Restrict the
+                # search to one classified instance and re-segment its fabric.
+                for inst in instances:
+                    lo,hi = np.rint(np.asarray(inst["bbox"]).reshape(2,2)*size).astype(int)
+                    lo=np.maximum(lo,0)
+                    hi=np.minimum(hi,size)
+                    iw,ih=hi-lo
+                    if min(iw,ih)<32 or iw*ih < 0.035*size.prod():
+                        continue
+                    region=component[lo[1]:hi[1],lo[0]:hi[0]]
+                    if not (0.52 <= region.mean() and 0.12*area <= region.sum() < 0.88*area):
+                        continue
+                    clipped_choices.append((float(region.sum()*confidence),lo,hi,component))
                 continue
         choices.append((area * confidence, poly))
+    if not choices and clipped_choices:
+        _,lo,hi,component=max(clipped_choices,key=lambda item:item[0])
+        pad=np.maximum(5,np.rint((hi-lo)*0.07).astype(int))
+        origin=np.maximum(0,lo-pad)
+        end=np.minimum(size,hi+pad)
+        crop=rgb[origin[1]:end[1],origin[0]:end[0]]
+        local=np.full(crop.shape[:2],cv2.GC_BGD,np.uint8)
+        a,b=lo-origin,hi-origin
+        local[a[1]:b[1],a[0]:b[0]]=cv2.GC_PR_FGD
+        local[component[origin[1]:end[1],origin[0]:end[0]]==0]=cv2.GC_BGD
+        if np.any(local==cv2.GC_BGD) and np.any(local==cv2.GC_PR_FGD):
+            cv2.grabCut(crop,local,None,None,None,3,cv2.GC_INIT_WITH_MASK)
+            contours=cv2.findContours(local%2,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0]
+            if contours:
+                part=max(contours,key=cv2.contourArea).reshape(-1,2)+origin
+                if cv2.contourArea(part.astype(np.int32))>0.45*np.prod(hi-lo):
+                    choices.append((1,part.astype(np.int32)))
     if not choices:
         return []
     poly = max(choices, key=lambda pair: pair[0])[1]
@@ -767,6 +838,10 @@ def surface_spans(rgb, detections, classes, instances=None):
     hull = cv2.convexHull(poly)
     boundary = []
     edges = Edges(rgb)
+    if classes in ((0,1),(2,3)):
+        edge = fabric_edge(poly, edges, classes == (2,3))
+        if edge:
+            boundary.append(edge)
     if classes in ((0,1),(4,)):
         # Follow the bottom of the owning panel where a long coherent hem
         # is visible. This also works for curved and non-rectangular sides.
