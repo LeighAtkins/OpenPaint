@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Auto Lines examples · SofaPaint</title>
+  </head>
+  <body>
+    <header><a href="/">SofaPaint</a><span>/</span> Auto Lines examples</header>
+    <main>
+      <h1>Try Auto Lines</h1>
+      <section class="customer-picker" aria-label="Customer photo picker">
+        <label for="customer-category">Customer photos</label>
+        <select id="customer-category">
+          <option value="all">All views</option>
+          <option value="front_standard">Front</option>
+          <option value="side">Side</option>
+          <option value="back">Back</option>
+          <option value="cushion">Cushion</option>
+        </select>
+        <button id="random-photo" type="button">Random photo</button>
+        <button id="previous-photo" type="button" disabled>Previous photo</button>
+        <span id="picker-info" role="status"></span>
+      </section>
+      <nav id="examples" aria-label="Studio examples"></nav>
+      <section class="actions">
+        <h2 id="name"></h2>
+        <button id="run">Auto Lines</button><button id="importVector" type="button">Use Baidu SVG</button><input id="vectorFile" type="file" accept=".svg,image/svg+xml" hidden><button id="undo" disabled>Undo</button
+        ><button id="remove" disabled>Remove line</button
+        ><button id="reset" disabled>Start clean</button
+        ><button id="download" disabled>Export corrections</button>
+      </section>
+      <section class="process">
+        <h3>Processing</h3>
+        <div id="status" role="status">Ready</div>
+        <div class="trace-steps" id="stages"></div>
+      </section>
+      <div class="compare">
+        <section>
+          <div class="guide-head">
+            <h3>Drawing</h3>
+            <button id="replay" hidden>Replay process</button>
+          </div>
+          <div id="board">
+            <img id="photo" alt="" /><svg
+              id="ink"
+              viewBox="0 0 1000 1000"
+              preserveAspectRatio="none"
+              aria-label="Editable measurement paths"
+            ></svg
+            ><img id="stage-image" alt="" hidden /><span id="stage-caption" hidden></span>
+          </div>
+          <p id="help">
+            Run Auto Lines, then select a line. Drag its handles to correct it or remove it.
+          </p>
+          <div id="labels" aria-label="Select a measurement"></div>
+          <section id="endpoint-inspection" aria-labelledby="endpoint-heading" hidden>
+            <div class="guide-head"><h3 id="endpoint-heading">Tape endpoints</h3>
+              <label><input id="endpoint-ink" type="checkbox" checked> Show tape</label>
+            </div>
+            <div class="endpoint-pair">
+              <figure><canvas width="480" height="240"></canvas><figcaption>Start</figcaption></figure>
+              <figure><canvas width="480" height="240"></canvas><figcaption>End</figcaption></figure>
+            </div>
+          </section>
+          <p id="face-note" hidden>Green shows the face used for the original measurement.</p>
+          <p id="wrap-note" hidden>
+            D wraps around the middle. The dashed half passes behind the bolster. Its length is
+            unverified.
+          </p>
+        </section>
+        <section>
+          <div class="guide-head">
+            <h3>Measurement guide</h3>
+            <select id="guides" aria-label="Guide source"></select>
+          </div>
+          <div id="guide"></div>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/src/auto-lines-examples.ts"></script>
+  </body>
+</html>
