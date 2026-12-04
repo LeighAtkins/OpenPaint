@@ -33,7 +33,8 @@ image = image.add_local_file(Path(__file__).with_name("paired_piping.py"), remot
 image = image.add_local_file(Path(__file__).with_name("back_center_seam.py"), remote_path="/app/back_center_seam.py")
 image = image.add_local_file(Path(__file__).with_name("rolled_cap_corroboration.py"), remote_path="/app/rolled_cap_corroboration.py")
 image = image.add_local_file(Path(__file__).with_name("rolled_cap_printed_contacts.py"), remote_path="/app/rolled_cap_printed_contacts.py")
-for module in ("square_prompt_family.py", "square_prompt_tape.py", "square_cap_texture.py", "square_cap_owner.py", "square_material_contour.py", "square_crown_weave.py"):
+for module in ("square_prompt_family.py", "square_prompt_tape.py", "square_cap_texture.py", "square_cap_owner.py", "square_material_contour.py", "square_crown_weave.py",
+               "cushion_span_contact.py", "generic_hem.py", "rolled_cap_section.py"):
     image = image.add_local_file(Path(__file__).with_name(module), remote_path=f"/app/{module}")
 image = image.add_local_file(Path(__file__).with_name("folded_hem.py"), remote_path="/app/folded_hem.py")
 image = image.add_local_file(Path(__file__).with_name("attached_arm.py"), remote_path="/app/attached_arm.py")
