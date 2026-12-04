@@ -2,6 +2,8 @@
 import importlib.util
 import os
 import sys
+import subprocess
+import tempfile
 from pathlib import Path
 
 import modal
@@ -10,6 +12,22 @@ sys.path.insert(0, "/mnt/c/dataset_pipeline_seg/line_pipeline/v2_pipeline/modal_
 from modal_sofa_lines import image, vol
 
 app = modal.App("sofapaint-review-trace")
+# The base image already has mounted model files. Stage the Linux wheel for
+# its Python 3.11 interpreter before deployment, alongside those mounts.
+scipy_root = Path("/app")
+if modal.is_local():
+    scipy_stage = tempfile.TemporaryDirectory(prefix="sofapaint-scipy-")
+    scipy_root = Path(scipy_stage.name)
+    subprocess.run([
+        sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+        "--no-deps", "--no-compile", "--only-binary=:all:", "--platform", "manylinux2014_x86_64",
+        "--python-version", "3.11", "--implementation", "cp", "--abi", "cp311",
+        "--target", str(scipy_root), "scipy==1.15.3",
+    ], check=True)
+for package in ("scipy", "scipy.libs", "scipy-1.15.3.dist-info"):
+    image = image.add_local_dir(scipy_root / package, remote_path=f"/app/{package}",
+                                ignore=lambda p: "tests" in p.parts or "__pycache__" in p.parts)
+
 # Deploy environment dependencies: fonttools==4.59.0 and defusedxml==0.7.1.
 for package in ("fontTools","defusedxml"):
     package_path=Path(f"/app/{package}")
