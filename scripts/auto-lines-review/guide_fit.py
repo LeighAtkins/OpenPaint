@@ -1,4 +1,4 @@
-"""Image-supported tape routes for the six reference guides in the review gallery.
+"""Image-supported tape routes for the reference guides in the review gallery.
 
 Coordinates inside the fitter are normalized to the image. The caller supplies
 the view. Guide selection uses model landmarks, arm style and image edges.
@@ -7,17 +7,48 @@ the view. Guide selection uses model landmarks, arm style and image edges.
 import cv2
 import numpy as np
 
+from knife_edge import knife_edge_tapes
+from cushion_span_contact import cushion_span_contacts
+from l_chaise import l_chaise_tapes
+from rounded_l_cushion import rounded_l_tapes
+from short_back_side import short_back_side_tapes
 from square_crown import square_crown
+from square_hem_contact import blocked_square_hem
+from square_hem_refine import refined_square_hem_path
+from square_end_support import assess_square_c2
+from square_apron_contact import blocked_square_apron
+from square_shoulder import ambiguous_square_b2
 from roll_tapes import roll_tapes
+from rolled_welt import verify_transverse_welt
+from rolled_waist import rolled_waist_width
+from seat_back_corners import seat_back_corners
+from cap_family_back import cap_family_back_crown
+from cap_turns import rolled_base_turns
+from paired_piping import upper_apron_contacts
+from folded_hem import route_folded_hem
+from generic_hem import background_conflicts, hem_conflict
+from attached_arm import attached_pair, attached_width
 from roll_outline import roll_outline
+from rear_height_lip import validate_dependent_height
 from rear_slice import rear_slice
+from rear_width_contact import outside_rear_width
+from rear_return_conflict import observe_return_conflict
 from front_apron import apron_paths
-from inner_arm import inner_arm_paths
+from paired_roll import paired_roll_noses
+from inner_arm import inner_arm_paths, refine_named_square_b2
+from back_center_seam import center_seam_contradiction, register_center_seam
 from front_backrest import backrest_slices
+from front_frame_rail import withhold_frame_joint
+from front_width_contact import stops_inside_raised_back
 from vector_cap import registered_roll_base
 from sloped_side import sloped_side_paths
+from sloped_front_contact import sloped_front_contact
 from under_roll import under_roll
+from box_depth_station import describe_box_depth, guide_depth, SOURCE as BOX_DEPTH_SOURCE
 from box_cushion import box_face_paths
+from box_front_edge import box_front_edge_tapes
+from cap_visibility import covered_cap_edge
+from stable_cap_material import crosses_stable_material
 from cap_contact import apron_piping, shared_lower_edge
 from rounded_t_cushion import rounded_t_paths
 
@@ -865,7 +896,7 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
         elif len(pts) > 2:
             pieces = [pts]
             if partial_box and label in ("A", "B") and "C" in paths:
-                # Keep the C junction as a vertex of the displayed piping.
+                # Retain the established center sample when simplifying the two width rails.
                 mid = len(pts)//2
                 pieces = [pts[:mid+1], pts[mid:]]
             if label in partial_rear and label in ("L1", "L2") and "J1" in paths:
@@ -893,14 +924,30 @@ def fit_guide(rgb, result, guide, part_mask=None, detections=()):
                 "rear face height between photographed lip and hem" if label=="J1"
                 else "photographed rear panel edge between side-wall junctions"
             )
+        if guide == "boxed" and label == "C":
+            line["geometrySource"] = BOX_DEPTH_SOURCE
         if partial_box:
             line["geometrySource"] = {
                 "A": "photographed rear edge of selected cushion",
                 "B": "photographed front piping",
-                "C": "broad-face midpoint slice between verified rails",
+                "C": BOX_DEPTH_SOURCE,
                 "D": "visible piping-to-bottom gusset corner",
             }[label]
         out.append(line)
+    if guide == "boxed":
+        named = {line["label"]: line for line in out}
+        if {"A", "B", "C"} <= named.keys():
+            rails = [np.asarray(named[key].get("curvePoints") or endpoints(named[key]).tolist()) * edges.size
+                     for key in ("A", "B")]
+            depth = guide_depth(*rails, rgb=rgb)
+            if depth is None or covered_cap_edge(rgb, depth):
+                out.remove(named["C"])
+            else:
+                rear, front = depth / edges.size
+                named["C"].update(x1=rear[0], y1=rear[1], x2=front[0], y2=front[1])
+                describe_box_depth(named["C"])
+    if guide == "sloped-side":
+        out = sloped_front_contact(rgb, out)
     return out, [label for label in labels if label not in {l["label"] for l in out}]
 
 
@@ -1093,8 +1140,19 @@ def surface_spans(rgb, detections, classes, instances=None):
                 break
             ends[k]=probes[best]
         else:
+            corrected = False
+            if classes == (2,3) and label == "Across":
+                contacts = cushion_span_contacts(rgb, ends, instances)
+                if contacts is None:
+                    continue
+                corrected = not np.array_equal(ends, contacts)
+                ends = contacts
             a,b=ends/size
-            out.append(dict(label=label,x1=float(a[0]),y1=float(a[1]),x2=float(b[0]),y2=float(b[1]),isCurve=False,geometrySource="visible component span"))
+            line = dict(label=label,x1=float(a[0]),y1=float(a[1]),x2=float(b[0]),y2=float(b[1]),isCurve=False,geometrySource="visible component span")
+            if corrected:
+                line.update(faceOwner="cushion face", geometrySource="Measure across the cushion between its two cloth boundaries.",
+                            physicalLandmarks=[dict(feature="cushion cloth boundary", point=tip.tolist()) for tip in (a,b)])
+            out.append(line)
     return out
 
 
@@ -1146,6 +1204,7 @@ def square_cap_height(rgb, detections, crown, seat_junction=None):
     # a continuous outside edge. Require a connected, collinear continuation
     # in a base polygon and photo support along its whole length.
     last_y = int(contour[-1, 1])
+    possible_extension = False
     extensions = []
     for cls, confidence, base in detections:
         if cls != 3 or confidence < 0.6:
@@ -1160,6 +1219,7 @@ def square_cap_height(rgb, detections, crown, seat_junction=None):
             continuation.append((row[0] if left else row[-1], y))
         if len(continuation) < max(width*0.55, 0.04*size[1]):
             continue
+        possible_extension = True
         extension = np.asarray(continuation)
         probe = np.linspace(contour[-1],extension[-1],32)/size
         followed = edges.follow(probe, max(3,round(size.min()*0.007)))
@@ -1167,6 +1227,7 @@ def square_cap_height(rgb, detections, crown, seat_junction=None):
             extensions.append(followed[1:]*size)
     if extensions:
         contour = np.vstack((contour, max(extensions,key=len)))
+    seam_y = None
     if seat_junction is not None:
         # The seat junction supplies a search band only. Look for a continuous
         # dark groove *across the cap* before stopping at the apron or skirt.
@@ -1188,6 +1249,11 @@ def square_cap_height(rgb, detections, crown, seat_junction=None):
                 best_score,seam_y=score,y
         if seam_y is not None:
             contour=contour[contour[:,1]<=seam_y]
+    # A split between two detector masks is not a tape endpoint. If the
+    # longer edge loses its photo support, only a visible cross-seam can
+    # establish a shorter route to a skirt or apron.
+    if possible_extension and not extensions and seam_y is None:
+        return None
     seed = contour[np.linspace(0,len(contour)-1,40).astype(int)] / size
     fitted = edges.follow(seed, max(3,round(0.007 * size.min())))
     if fitted is None or any(edges.support(part)<0.72 for part in np.array_split(fitted,4)):
@@ -1305,7 +1371,7 @@ def rolled_panel_contact(rgb, detections, raw):
     edges = Edges(rgb)
     if not len(edges.lines):
         return None
-    path = shared_lower_edge(edges, arm, seat, rail)
+    path = shared_lower_edge(edges, arm, seat, rail, rgb)
     source = "cap edge in contact with adjoining seat panel"
     if path is None and apron.any():
         path = apron_piping(edges, arm, apron, rail)
@@ -1324,6 +1390,43 @@ def rolled_panel_contact(rgb, detections, raw):
         line["curvePoints"] = path.tolist()
     return line
 
+
+
+def refine_panel_width(rgb, proposal):
+    size = np.array(rgb.shape[1::-1])
+    path = np.array(proposal.get("curvePoints") or endpoints(proposal)) * size
+    mirror = path[:, 0].mean() > size[0] / 2
+    if mirror:
+        path[:, 0] = size[0] - 1 - path[:, 0]
+        rgb = np.ascontiguousarray(rgb[:, ::-1])
+    gap = None
+    if proposal["geometrySource"] == "apron piping between photographed stem walls":
+        points = upper_apron_contacts(rgb, path)
+        method = "paired-apron-piping"
+        instruction = "Follow the upper piping from the outside cap wall to the upright where the apron begins."
+        ends = ("outer cap wall meets upper cord", "inner upright meets upper cord")
+    else:
+        turned, points, gap = route_folded_hem(rgb, path)
+        if not turned:
+            return proposal
+        method = "folded-cap-hem"
+        instruction = "Follow the lower cap crease from the outer wall to the pinched corner where the hem turns up."
+        ends = ("outer wall meets transverse hem", "transverse hem turns up at inner fold")
+    if points is None:
+        return None
+    if mirror:
+        points[:, 0] = size[0] - 1 - points[:, 0]
+    points /= size
+    a, b = points[[0, -1]].tolist()
+    route = dict(label="C2", x1=a[0], y1=a[1], x2=b[0], y2=b[1], isCurve=len(points) > 2,
+                 faceOwner=("right" if mirror else "left") + " front arm cap",
+                 geometryEvidence=dict(method=method, workingSize=size.tolist()), geometrySource=instruction,
+                 physicalLandmarks=[dict(feature=feature, point=point) for feature, point in zip(ends, (a, b))])
+    if route["isCurve"]:
+        route["curvePoints"] = points.tolist()
+    if gap is not None:
+        route["unresolvedEvidence"] = gap
+    return route
 
 
 def fit_box_instances(rgb, result, detections, members):
@@ -1364,11 +1467,102 @@ def fit_box_instances(rgb, result, detections, members):
     return ("boxed", routes, missing) if routes else None
 
 
-def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=None, backrest_face=None):
+def _check_upper_rear_width(rgb, fit):
+    """Check the upper width and any height that inherits its midpoint."""
+    if not fit or fit[0] != "square-back":
+        return fit
+    guide, routes, missing = fit
+    by_label = {route["label"]: route for route in routes}
+    if "L1" not in by_label:
+        return fit
+    size = np.array(rgb.shape[1::-1])
+
+    def corners(route):
+        points = np.asarray(route.get("curvePoints") or endpoints(route))
+        return points[[0, -1]] * size
+
+    hem = corners(by_label["L2"]) if "L2" in by_label else None
+    if not outside_rear_width(rgb, corners(by_label["L1"]), hem):
+        return fit
+    retained = [route for route in routes if route["label"] != "L1"]
+    unresolved = ["L1", *missing]
+    if "J1" in by_label:
+        height = validate_dependent_height(rgb, by_label["J1"], by_label["L1"])
+        if height is None:
+            retained = [route for route in retained if route["label"] != "J1"]
+            unresolved.append("J1")
+        elif height is not by_label["J1"]:
+            retained = [height if route["label"] == "J1" else route for route in retained]
+    return guide, retained, unresolved
+
+
+def finalize_rear_width(rgb, fit, fit_evidence=None):
+    fit = _check_upper_rear_width(rgb, fit)
+    if not fit or fit[0] != "square-back":
+        return fit
+    guide, routes, missing = fit
+    by_label = {line["label"]: line for line in routes}
+    lower = by_label.get("L2")
+    conflict = observe_return_conflict(rgb, lower, by_label.get("L1"))
+    if not conflict:
+        return fit
+    if fit_evidence is not None:
+        fit_evidence["unresolvedRearWidth"] = dict(conflict, rejectedLine=lower)
+    return guide, [line for line in routes if line["label"] != "L2"], list(dict.fromkeys([*missing, "L2"]))
+
+
+def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=None, backrest_face=None,
+               *, defer_rear_width=False, fit_evidence=None, face_predictor=None, show_arm_owners=None):
     """Choose among supported guide families using only inference evidence."""
     view = result["view"]
     side_hem = None
+    observed_roll = False
+    confirmed_waist = None
+    attached = None
+    detached = []
+    if view == "front_standard":
+        deck = next((line for line in result["lines"] if line["label"] == "A4"), None)
+        if deck is not None:
+            deck_ends = endpoints(deck)*np.array(rgb.shape[1::-1])
+            owners = attached_pair(rgb.shape, detections, deck_ends)
+            if owners is not None:
+                selected, detached = owners
+                attached = [detections[i][2] for i in selected]
+                if detached:
+                    if show_arm_owners is not None:
+                        show_arm_owners(detections, selected, detached)
+                    detections = [d for i,d in enumerate(detections) if d[0] not in (0,1) or i in selected]
+                if fit_evidence is not None:
+                    fit_evidence["frontArmOwnership"] = dict(attached=selected, detached=detached)
+    if view == "side" and result.get("activeTemplate") == "cw:CS1L-SA-SB/side":
+        short_back = short_back_side_tapes(rgb, result, detections)
+        if short_back:
+            return short_back
     if view == "cushion":
+        instances = result.get("cushionInstances", [])
+        shapes = {instance.get("svgCode") for instance in instances}
+        if "CC-BE" in shapes and len(shapes) > 1:
+            boxed = box_front_edge_tapes(
+                rgb, result, detections, cushion_members or (), edges=lambda: Edges(rgb)
+            )
+            if boxed is not None:
+                return boxed
+            # The generic fallback also uses GrabCut. Start it from its original
+            # seed after the separate boxed-seat fit consumes OpenCV RNG state.
+            cv2.setRNGSeed(0)
+        if shapes.intersection(("CC-L","CC-RL")):
+            rounded = rounded_l_tapes(rgb, result, detections)
+            if rounded is not None:
+                return rounded
+            cv2.setRNGSeed(0)
+        if result.get("activeTemplate") == "cw:CC-L/cushion":
+            chaise = l_chaise_tapes(rgb, result, detections)
+            if chaise:
+                return chaise
+        if result.get("activeTemplate") == "cw:CC-KE/cushion":
+            pillows = knife_edge_tapes(rgb, result, detections)
+            if pillows:
+                return pillows
         if result.get("activeTemplate") == "cw:CC-BE/cushion" and cushion_members:
             group = fit_box_instances(rgb, result, detections, cushion_members)
             if group:
@@ -1389,7 +1583,12 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
             }.get(result.get("activeTemplate"), "square-side"),
             "back": "square-back",
         }.get(view)
-        if guide == "rolled-front":
+        if guide == "square-front" and paired_roll_noses(rgb, detections):
+            guide = "rolled-front"
+            observed_roll = True
+            if fit_evidence is not None:
+                fit_evidence["frontArmFamilyDecision"] = "paired-roll-noses"
+        elif guide == "rolled-front":
             raw = {line["label"]: line for line in result["lines"]}
             if all(k in raw for k in ("C1","C3","B1")):
                 # A straight crown, a transverse base-width observation and
@@ -1401,6 +1600,13 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                 if abs(crown[1]) < 0.22*abs(crown[0]) and abs(base[1]) < 0.25*abs(base[0]):
                     if square_cap_height(rgb,detections,raw["C1"],raw["B1"]) is not None:
                         guide = "square-front"
+        if guide == "square-front":
+            style = result.get("styleProbs", {}).get("arm_style", {})
+            confirmed_waist = rolled_waist_width(rgb, detections, style, multiscale=True)
+            if confirmed_waist is not None:
+                guide = "rolled-front"
+                if fit_evidence is not None:
+                    fit_evidence["frontArmFamilyDecision"] = "paired-cap-creases"
         if not guide:
             routes = []
         else:
@@ -1447,6 +1653,7 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                 missing.append("C2")
             else:
                 routes.append(height)
+    cap_search_seed = None
     if guide == "rolled-front" and routes:
         evidence = {line["label"] for line in routes}
         routes = [line for line in routes if line["label"] != "C2"]
@@ -1459,6 +1666,36 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
             width = rolled_panel_contact(rgb, detections, raw)
         if width is None and vector_faces:
             width = registered_roll_base(vector_faces, raw.get("C1"), Edges(rgb), detections)
+        if width and width.get("geometrySource") in ("apron piping between photographed stem walls",
+                                                    "cap edge in contact with adjoining seat panel"):
+            proposal = width
+            width = refine_panel_width(rgb, proposal)
+            if width is not proposal:
+                cap_search_seed = proposal
+        if width and width.get("geometrySource") == "transverse seam between rolled arm stem edges":
+            size = np.array(rgb.shape[1::-1])
+            status, welt = verify_transverse_welt(rgb, endpoints(width) * size)
+            method = "rolled-cap-welt"
+            if status == "unchanged":
+                cap_search_seed = width
+                welt = rolled_base_turns(rgb, endpoints(width) * size)
+                status = "two visible seam turns" if welt is not None else "unresolved"
+                method = "rolled-cap-turns"
+            if fit_evidence is not None:
+                fit_evidence["rolledC2WeltCheck"] = status
+            if status == "unresolved":
+                width = None
+            elif welt is not None:
+                points = welt / size
+                a, b = points[[0, -1]].tolist()
+                side = "left" if points[:, 0].mean() < .5 else "right"
+                walls = ("outer", "inner") if side == "left" else ("inner", "outer")
+                width = dict(label="C2", x1=a[0], y1=a[1], x2=b[0], y2=b[1],
+                             isCurve=True, curvePoints=points.tolist(), faceOwner=f"{side} front arm cap",
+                             geometryEvidence=dict(method=method, workingSize=size.tolist()),
+                             geometrySource=f"Follow the welt at the base of the {side} rolled cap between its two upright seams.",
+                             physicalLandmarks=[dict(feature=f"{wall} upright meets transverse welt", point=point)
+                                                for wall, point in zip(walls, (a, b))])
         if width is None:
             missing.append("C2")
         else:
@@ -1466,7 +1703,17 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
     if guide in ("rolled-front", "square-front") and routes:
         kept = {line["label"]: line for line in routes}
         base = kept.get("C2")
+        if base:
+            cap_route_px = np.asarray(base.get("curvePoints") or endpoints(base)) * np.array(rgb.shape[1::-1])
+            if covered_cap_edge(rgb, cap_route_px) or crosses_stable_material(rgb, cap_route_px):
+                kept.pop("C2")
+                base = None
         crown = next((l for l in result["lines"] if l["label"] == "C1"), None)
+        # The cap proposal locates the search region for neighboring tapes.
+        # Moving a C2 tip must not shift the crop used to measure the roll crown.
+        selected_cap = base
+        if base is not None and cap_search_seed is not None:
+            base = kept["C2"] = cap_search_seed
         checked = {}
         if guide == "square-front":
             labels = ("C1",)
@@ -1503,6 +1750,11 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
             kept.pop(label, None)
         if detections:
             edges = Edges(rgb)
+            if confirmed_waist is not None and "A2" in kept:
+                seat = seat_back_corners(rgb, kept.pop("A2"))
+                if seat is not None:
+                    seat["geometrySource"] = "Follow the back-to-seat crease between its two junctions with the inner arms."
+                    kept["A2"] = seat
             slices = backrest_slices(edges, detections, kept.get("A2"), vector_faces, backrest_face)
             for label in ("A1", "A3"):
                 kept.pop(label, None)
@@ -1512,16 +1764,137 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                 a, b = path
                 kept[label] = dict(label=label, x1=a[0], y1=a[1], x2=b[0], y2=b[1],
                                    isCurve=False, geometrySource=source)
+            if confirmed_waist is not None and "A3" in kept:
+                height = kept.pop("A3")
+                crown_y = cap_family_back_crown(rgb, height)
+                seat = kept.get("A2")
+                if crown_y is not None and seat is not None:
+                    a, b = sorted(endpoints(seat), key=lambda p: p[0])
+                    if a[0] <= height["x2"] <= b[0]:
+                        seat_y = float(np.interp(height["x2"], [a[0], b[0]], [a[1], b[1]]))
+                        kept["A3"] = dict(height, y1=crown_y, y2=seat_y,
+                                          geometrySource="From the photographed upper back edge to the back-to-seat crease.",
+                                          geometryEvidence=dict(method="room-to-fabric-crown"))
             raw = {line["label"]: line for line in result["lines"]}
             kept.update(inner_arm_paths(edges, detections, raw, kept, guide))
-            apron = apron_paths(rgb, edges, detections, raw, kept, guide)
+            if observed_roll:
+                # Refit the shared width from the apron edges without reusing a square-guide tape.
+                independent = apron_paths(rgb, edges, detections, raw, {}, guide, observed_arm_caps=True)
+                apron = {"D": independent["D"]} if "D" in independent else {}
+            else:
+                apron = apron_paths(rgb, edges, detections, raw, kept, guide,
+                                    observed_arm_caps=bool(detached))
         else:
             apron = {}
         kept.pop("D", None)
         kept.pop("C4" if guide == "square-front" else "C5", None)
         kept.update(apron)
+        # Reject the lower endpoint independently. The visible cap still identifies
+        # the arm for the neighboring face and apron fits above.
+        if guide == "square-front" and base:
+            cap_top = kept.get("C1") or crown
+            if cap_top:
+                first, last = endpoints(cap_top) * np.array(rgb.shape[1::-1])
+                crown_width_px = np.linalg.norm(last - first)
+                if (blocked_square_hem(rgb, cap_route_px, crown_width_px)
+                        or blocked_square_apron(rgb, cap_route_px, crown_width_px, detections)):
+                    kept.pop("C2")
+        if guide == "square-front" and "B1" in kept and "B2" in kept:
+            # A rising crest and the sloped guide's lower depth section can share
+            # a front endpoint. Make naming decisions after dependent tape fits.
+            size = np.array(rgb.shape[1::-1])
+            deck, crest = (np.asarray(kept[key].get("curvePoints") or endpoints(kept[key])) * size
+                           for key in ("B1", "B2"))
+            if ambiguous_square_b2(rgb, deck, crest, detections):
+                # Both sloped variants name the front height C3. Their width names
+                # differ with back style, which this shoulder alone cannot establish.
+                for key in ("B2", "C1", "C2"):
+                    kept.pop(key, None)
+        if guide == "square-front" and "C2" in kept:
+            width_line = kept.get("C1") or crown
+            status = "insufficient"
+            if width_line:
+                size = np.array(rgb.shape[1::-1])
+                width_ends = endpoints(width_line) * size
+                width_px = np.linalg.norm(width_ends[1] - width_ends[0])
+                height_line = kept["C2"]
+                path = np.asarray(height_line.get("curvePoints") or endpoints(height_line)) * size
+                refined = refined_square_hem_path(rgb, path, width_px)
+                if refined is not None:
+                    normalized = refined / size
+                    kept["C2"] = dict(height_line, x2=float(normalized[-1, 0]), y2=float(normalized[-1, 1]),
+                                      isCurve=len(normalized) > 2, curvePoints=normalized.tolist())
+                    path = normalized * size
+                status, _ = assess_square_c2(rgb, path, width_px)
+            if fit_evidence is not None:
+                fit_evidence["squareC2EndSupport"] = status
+            if status != "supported":
+                del kept["C2"]
+        if ("A1" in kept and detections
+                and stops_inside_raised_back(np.array(rgb.shape[1::-1]), detections, endpoints(kept["A1"]))):
+            kept.pop("A1")
+        if selected_cap is not None and "C2" in kept and cap_search_seed is not None:
+            kept["C2"] = selected_cap
+        candidate = kept.get("C2")
+        if candidate and candidate.get("unresolvedEvidence"):
+            if fit_evidence is not None:
+                fit_evidence["unresolvedCapCandidate"] = candidate
+            del kept["C2"]
+        frame_rail = withhold_frame_joint(rgb, kept)
+        if frame_rail and fit_evidence is not None:
+            fit_evidence["exposedFrontFrameRail"] = frame_rail
+        if guide == "square-front" and "B2" in kept and "A2" in kept:
+            # B2 also helps resolve the guide and C2 upstream. Its final welt
+            # geometry describes only the displayed tape.
+            welt = refine_named_square_b2(rgb, kept["B2"], kept["A2"], detections)
+            if welt is None:
+                del kept["B2"]
+            else:
+                kept["B2"] = welt
+        if guide in ("square-front", "rolled-front") and "A3" in kept:
+            initial = kept["A3"]
+            registered = register_center_seam(rgb, initial)
+            contradiction = center_seam_contradiction(rgb, initial) if registered is initial else None
+            if contradiction:
+                del kept["A3"]
+                if fit_evidence is not None:
+                    fit_evidence["unresolvedA3"] = contradiction
+            else:
+                kept["A3"] = registered
         routes = list(kept.values())
         missing = [label for label in GUIDES[guide][1].split() if label not in kept]
+    if (guide == "rolled-front" and attached is not None and confirmed_waist is None
+            and not any(line["label"] == "C2" for line in routes)):
+        contact = attached_width(rgb, attached, deck_ends, face_predictor)
+        if contact is not None:
+            routes.append(contact)
+            missing = [label for label in missing if label != "C2"]
+    if guide == "rolled-front":
+        boundary_methods = {"paired-apron-piping", "rolled-cap-turns", "rolled-cap-welt",
+                            "folded-cap-hem", "attached-arm-deck"}
+        boundary_sources = {"Baidu cap registered to the two stem walls and their lower edge",
+                            "cap edge in contact with adjoining seat panel", "apron piping between photographed stem walls"}
+        boundary = next((line for line in routes if line["label"] == "C2" and (
+            line.get("geometryEvidence", {}).get("method") in boundary_methods
+            or line.get("geometrySource") in boundary_sources)), None)
+        if boundary is not None:
+            # The existing fitters locate piping, a deck junction or a cap
+            # base. Keep that seam as an observable boundary for the lower
+            # section. No existing fitter verifies the interior station.
+            if fit_evidence is not None:
+                fit_evidence["unresolvedCapCandidate"] = dict(
+                    boundary, geometryRole="lower cap boundary",
+                    unresolvedEvidence="The printed C2 crosses above this cap boundary.")
+            routes = [line for line in routes if line is not boundary]
+    if guide == "rolled-front" and not any(line["label"] == "C2" for line in routes):
+        # The roll-to-stem turn can identify the arm style. The printed C2
+        # crosses the lower upright, so the turn cannot supply its endpoints.
+        if "C2" not in missing:
+            missing.append("C2")
+        if fit_evidence is not None:
+            fit_evidence["rolledC2Station"] = "Lower upright section unresolved"
+        if not routes and (confirmed_waist is not None or boundary is not None):
+            return guide, routes, GUIDES[guide][1].split()
     if not routes and view in ("side","back","cushion"):
         classes = {"side":(0,1),"back":(4,), "cushion":(2,3)}[view]
         routes = surface_spans(rgb,detections,classes,result.get("cushionInstances") if view=="cushion" else None)
@@ -1531,9 +1904,26 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
             routes = surface_spans(rgb,detections,(3,4))
         guide = "visible-face"
         missing = [k for k in ("Span","Across") if not any(l["label"]==k for l in routes)]
+        if view in ("side", "back"):
+            hem = next((line for line in routes if line["label"] == "Hem"), None)
+            conflict = hem_conflict(hem, rgb.shape[1::-1], detections) if hem else None
+            withheld = ["Hem"] if conflict else []
+            if hem and not conflict:
+                across = next((line for line in routes if line["label"] == "Across"), None)
+                withheld = background_conflicts(rgb, hem, across, detections)
+                if withheld:
+                    conflict = "visible-background"
+            if withheld:
+                routes = [line for line in routes if line["label"] not in withheld]
+                missing.extend(withheld)
+                if fit_evidence is not None:
+                    fit_evidence["genericHemConflict"] = conflict
+                if not routes:
+                    return guide, routes, missing
     if not routes:
         return None
-    return guide, routes, missing
+    fit = guide, routes, missing
+    return fit if defer_rear_width else finalize_rear_width(rgb, fit, fit_evidence)
 
 
 def routes_svg(routes):

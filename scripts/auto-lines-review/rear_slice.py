@@ -294,7 +294,163 @@ def rear_slice(lines, edges, detections, existing, rgb):
             _crossing(edges, q, height) for q in ends
         ):
             del result["J1"]
+    if not explicit_back and "J1" in result and "L1" not in existing:
+        # A wide base detection can include the whole back. Identify the actual
+        # fabric groove under its rounded top before assigning a width to it.
+        # A short obstruction can leave two convincing shoulders on either
+        # side of the height endpoint. Check the junction pixels directly.
+        ends = result["J1"] * size
+        if any(_foreign_patch(rgb, point, height) for point in ends):
+            del result["J1"]
+            return result
+        lip, ambiguous = _inset_lip(edges, mask, high, height, lines.get("L1"), rgb)
+        if ambiguous:
+            del result["J1"]
+        elif lip is not None:
+            center_x = (lip[0, 0] + lip[-1, 0]) / 2
+            joint = np.array([center_x, np.interp(center_x, lip[:, 0], lip[:, 1])])
+            if _foreign_patch(rgb, joint * size, height):
+                del result["J1"]
+            elif _crossing(edges, joint * size, height) and not any(
+                _foreign_patch(rgb, tip * size, height) for tip in (lip[0], lip[-1])
+            ):
+                result["L1"] = lip
+                result["J1"][0] = joint
     return result
+
+
+def _foreign_patch(rgb, point, height):
+    """Detect a small third material interrupting a lip or side-wall junction."""
+    dx, dy = np.meshgrid(np.linspace(-0.16, 0.16, 81), np.linspace(-0.16, 0.16, 81))
+    radius = np.hypot(dx, dy)
+    # The surrounding ring contains the ordinary fabric and background on
+    # both sides of the contact. A new contiguous color patch at the contact
+    # can be a foreground object even when its edge is high contrast.
+    patch = cv2.remap(
+        rgb,
+        np.float32(point[0] + dx * height),
+        np.float32(point[1] + dy * height),
+        cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    lab = cv2.cvtColor(patch, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab[:, :, 0] *= 0.45
+    center = radius < 0.054
+    surround = (radius >= 0.095) & (radius < 0.16)
+    distance = cv2.batchDistance(
+        lab[center], lab[surround][::2], cv2.CV_32F, normType=cv2.NORM_L2, K=1
+    )[0][:, 0]
+    different = np.zeros(center.shape, np.uint8)
+    different[center] = distance > 6
+    _, _, components, _ = cv2.connectedComponentsWithStats(different)
+    return components[1:, cv2.CC_STAT_AREA].max(initial=0) > 0.025 * center.sum()
+
+
+def _inset_lip(edges, mask, corners, height, hint, rgb):
+    if hint is None:
+        return None, False
+    span, rise = corners[1] - corners[0]
+    if span < 32:
+        return None, False
+    guide_x = sorted([hint["x1"] * edges.size[0], hint["x2"] * edges.size[0]])
+    if max(abs(guide_x - corners[:, 0])) > 0.06 * span:
+        return None, False
+
+    anchors = []
+    for i, sign in enumerate((1, -1)):
+        wall = _corner(
+            edges, mask, corners[i], guide_x[i], span, height, rise / span, sign, True
+        )
+        if wall is None:
+            return None, False
+        contact = _contact(rgb, wall, sign, True, height)
+        if contact is None or abs(wall[0] - contact[0]) > 0.085 * height:
+            return None, False
+        anchors.append([contact[0], wall[1]])
+
+    # Measure the local dark crease at native resolution between the two
+    # wall contacts. A rounded top can show a stronger edge against the room.
+    stations = np.linspace(*anchors, np.clip(round(span / 3), 80, 400))
+    offsets = np.arange(round(-0.035 * height), round(0.15 * height) + 1)
+    y = np.float32(stations[:, 1, None] + offsets)
+    x = np.float32(np.broadcast_to(stations[:, 0, None], y.shape))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+
+    def sample(dy):
+        return cv2.remap(
+            gray,
+            x,
+            np.float32(y + dy),
+            cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+
+    center = sample(0)
+    step = np.clip(0.01 * height, 1.4, 3)
+    above, below = sample(-step) - center, sample(step) - center
+    crease = np.maximum(
+        np.minimum(above, below),
+        np.minimum(sample(-1.6 * step), sample(1.6 * step)) - center,
+    )
+    crease = cv2.GaussianBlur(np.clip(crease, -10, 15), (1, 7), 1.2)
+    columns = np.rint(stations[:, 0]).astype(int).clip(0, mask.shape[1] - 1)
+    inside = y > mask.argmax(axis=0)[columns, None] + 0.018 * height
+    # At rounded corners the owner mask can stop short of the measured wall.
+    inside |= (
+        np.minimum(stations[:, 0] - anchors[0][0], anchors[1][0] - stations[:, 0])
+        < 0.025 * span
+    )[:, None]
+    relief = cv2.GaussianBlur(np.clip((above + below) / 2, -14, 18), (1, 7), 1.5)
+    groove = _groove_profile(y, crease, relief, inside, height)
+    if groove is None:
+        return None, False
+    # A second independently traceable lip makes the physical seam identity
+    # ambiguous. A printed stripe can have greater contrast than the piping.
+    separate = inside & (abs(y - groove[:, None]) > max(4, 0.02 * height))
+    if _groove_profile(y, crease, relief, separate, height) is not None:
+        return None, True
+    return np.column_stack((stations[:, 0], groove)) / edges.size, False
+
+
+def _groove_profile(y, crease, relief, inside, height):
+    crease = np.where(inside, crease, -32)
+    rows = np.arange(len(y))
+    peaks = crease.argmax(axis=1)
+    strength = crease[rows, peaks]
+    observed = y[rows, peaks]
+    t = np.linspace(-1, 1, len(rows))
+    good = (strength > 3) & (abs(t) < 0.9)
+    # A physical lip varies smoothly across the panel. Independent local
+    # maxima from a printed motif seldom agree on one curve.
+    for _ in range(4):
+        if good.mean() < 0.5:
+            return None
+        coeff = np.polyfit(t[good], observed[good], 2, w=np.minimum(9, strength[good]))
+        fitted = np.polyval(coeff, t)
+        good = (
+            (strength > 3)
+            & (abs(observed - fitted) < max(2, 0.014 * height))
+            & (abs(t) < 0.94)
+        )
+    if good.mean() < 0.65:
+        return None
+
+    # The faint end of a backlit groove can have different brightness on
+    # either side. Its local relief must continue all the way to both walls.
+    signal = np.maximum(crease, np.minimum(relief, crease + 3))
+    distance = abs(y - fitted[:, None])
+    allowed = inside & (distance <= max(2, 0.012 * height))
+    if not allowed.any(axis=1).all():
+        return None
+    nearest = np.where(allowed, signal - 0.65 * distance, -np.inf).argmax(axis=1)
+    values = signal[rows, nearest]
+    window = max(4, round(0.04 * len(rows)))
+    continuity = np.convolve(
+        (values > 1).astype(float), np.ones(window) / window, "valid"
+    )
+    if continuity.min() < 0.4 or np.median(values) < 5:
+        return None
+    return cv2.GaussianBlur(y[rows, nearest, None], (1, 7), 1.3)[:, 0]
 
 
 def _corner(edges, mask, corner, guide_x, width, height, rail_slope, side, is_top):

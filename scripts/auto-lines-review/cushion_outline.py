@@ -93,3 +93,46 @@ def texture_outline(rgb, owner):
     )
     contours = cv2.findContours(region % 2, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
     return max(contours, key=cv2.contourArea)[:, 0] + start if contours else None
+
+
+def trace_ridge_offsets(reward, steps):
+    """Trace the connected ridge with the least lateral movement between samples."""
+    penalty = .95 * abs(steps[:, None] - steps)
+    best = reward[0]
+    parents = []
+    for row in reward[1:]:
+        scores = best[:, None] - penalty
+        parents.append(scores.argmax(axis=0))
+        best = row + scores.max(axis=0)
+    indices = [best.argmax()]
+    for parent in reversed(parents):
+        indices.append(parent[indices[-1]])
+    return indices[::-1]
+
+
+def contact_material(rgb, point, width):
+    """Check that the cloth and adjacent surface continue into the tape contact."""
+    radius = max(3, min(9, round(0.008 * width)))
+    extent = 6 * radius
+    low = np.maximum(np.rint(point).astype(int) - extent - 2, 0)
+    high = np.minimum(np.rint(point).astype(int) + extent + 3, rgb.shape[1::-1])
+    crop = rgb[low[1] : high[1], low[0] : high[0]]
+    y, x = np.indices(crop.shape[:2])
+    distance = (x + low[0] - point[0]) ** 2 + (y + low[1] - point[1]) ** 2
+    core = distance <= radius**2
+    ring = (distance >= (4.2 * radius) ** 2) & (distance <= extent**2)
+    if not core.any() or ring.sum() < 30:
+        return False
+
+    # A blocked corner can move the segmented outline onto the block edge.
+    # Compare its contact pixels to both nearby materials, including their
+    # fine texture so that a flat object the color of the floor is distinguishable.
+    lab = cv2.cvtColor(crop, cv2.COLOR_RGB2LAB).astype(np.float32)
+    luma = lab[:, :, 0]
+    texture = cv2.GaussianBlur(
+        abs(luma - cv2.GaussianBlur(luma, (0, 0), 1.3)), (0, 0), 1
+    )
+    features = np.dstack((lab, 3 * texture))
+    reference = features[ring][::2]
+    deviation = abs(features[core][:, None] - reference).max(axis=2)
+    return np.mean(np.mean(deviation <= 16, axis=1) >= 0.018) >= 0.65

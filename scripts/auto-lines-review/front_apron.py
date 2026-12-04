@@ -77,9 +77,9 @@ def _edge_fit(edges, color, xs, expected, low, high, step, *, deepest=False):
     return expected + [tilt, offset - tilt * center]
 
 
-def apron_paths(rgb, edges, detections, raw, kept, guide):
+def apron_paths(rgb, edges, detections, raw, kept, guide, *, observed_arm_caps=False):
     front = raw.get("A4")
-    if not front or not any(k in kept for k in ("C1", "C2", "B2", "E1")):
+    if not front or not (observed_arm_caps or any(k in kept for k in ("C1", "C2", "B2", "E1"))):
         return {}
     size = edges.size
     width, height = size

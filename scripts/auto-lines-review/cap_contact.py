@@ -5,8 +5,10 @@ Both functions work in pixels, with the outside of the arm on the left.
 import cv2
 import numpy as np
 
+from cap_visibility import covered_cap_edge
 
-def shared_lower_edge(edges, arm, seat, rail):
+
+def shared_lower_edge(edges, arm, seat, rail, rgb):
     """Follow the lower cap contour to the piping on its inner side."""
     h, w = arm.shape
     width = np.ptp(rail[:, 0])
@@ -60,6 +62,9 @@ def shared_lower_edge(edges, arm, seat, rail):
     seed = np.stack([probes, np.interp(probes, xs, profile)], axis=1)
     under = np.rint(seed + [0, max(3, .08 * width)]).astype(int)
     if under[:, 1].max() >= h or seat[under[:, 1], under[:, 0]].mean() < .78:
+        return None
+    # Check the original contact before the tracker can snap to an occluding edge.
+    if covered_cap_edge(rgb, seed):
         return None
     path = edges.follow(seed / edges.size, max(3, round(.07 * width)))
     if path is None or np.linalg.norm(path[-1] * edges.size - inner) > .12 * width:

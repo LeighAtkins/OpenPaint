@@ -1,6 +1,29 @@
 * {
   box-sizing: border-box;
 }
+#endpoint-inspection {
+  margin-top: 12px;
+}
+#endpoint-inspection .guide-head {
+  align-items: baseline;
+}
+.endpoint-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.endpoint-pair figure {
+  margin: 0;
+}
+.endpoint-pair canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.endpoint-pair figcaption {
+  padding-top: 4px;
+  font-size: 13px;
+}
 body {
   margin: 0;
   background: #f7f8f6;
@@ -185,12 +208,13 @@ nav span {
   object-fit: contain;
   margin-top: 5px;
 }
-#ink text {
+#ink .tape-label {
   font: bold 24px system-ui;
   paint-order: stroke;
   stroke: white;
   stroke-width: 3px;
-  pointer-events: none;
+  pointer-events: bounding-box;
+  cursor: pointer;
 }
 @media (max-width: 700px) {
   nav {

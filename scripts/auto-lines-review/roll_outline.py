@@ -4,7 +4,58 @@ import cv2
 import numpy as np
 
 
+def _photographed_crests(edges, crown, width):
+    """Find continuous dark cords rising and falling across the cap."""
+    cx, cy = crown
+    xs = np.arange(round(cx - 0.32 * width), round(cx + 0.32 * width) + 1)
+    ys = np.arange(round(cy - 0.14 * width), round(cy + 0.28 * width) + 1)
+    flank = max(2, round(0.04 * width))
+    if (
+        xs[0] < 0
+        or xs[-1] >= edges.size[0]
+        or ys[0] < flank
+        or ys[-1] + flank >= edges.size[1]
+    ):
+        return []
+    center = edges.luma[np.ix_(ys, xs)]
+    ridge = (
+        np.minimum(
+            edges.luma[np.ix_(ys - flank, xs)], edges.luma[np.ix_(ys + flank, xs)]
+        )
+        - center
+    )
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(np.uint8(ridge > 8))
+    crests = []
+    for component, (left, _, span, _, _) in enumerate(stats[1:], start=1):
+        if span < 0.87 * len(xs):
+            continue
+        columns = np.arange(left, left + span)
+        values = np.where(labels[:, columns] == component, ridge[:, columns], -np.inf)
+        rows = values.argmax(axis=0)
+        strength = values[rows, np.arange(span)]
+        if min(np.median(band) for band in np.array_split(strength, 5)) < 12:
+            continue
+        profile = cv2.medianBlur(ys[rows].astype(np.float32)[None, :], 5)[0]
+        top = profile <= profile.min() + 0.8
+        if (
+            top[0]
+            or top[-1]
+            or min(np.median(profile[:4]), np.median(profile[-4:]))
+            < profile.min() + 1.5
+        ):
+            continue
+        # A broad crest can cover several columns. Keep the original
+        # height tape's station as close as the observed crest allows.
+        stations = xs[columns[top]]
+        station = np.argmin(abs(stations - cx))
+        point = np.array([stations[station], profile[top][station]])
+        if np.all(abs(point - crown) <= np.array([0.18, 0.095]) * width):
+            crests.append(point)
+    return crests
+
+
 def roll_outline(edges, detections, checked, base, deck):
+    """Return E1. On recovery, update checked C3 to their shared piping point."""
     if not {"C1", "C3"} <= checked.keys():
         return None
     size = edges.size
@@ -95,10 +146,18 @@ def roll_outline(edges, detections, checked, base, deck):
     pts = traced * size
     # The fitted crown of C3 independently identifies the front face.
     # A parallel ridge on the long arm can fit both ends and miss this junction.
-    if np.linalg.norm(pts[28 : len(bulb)] - crown, axis=1).min() > max(
-        1.5, 0.045 * width
-    ):
+    crest_band = pts[28 : len(bulb)]
+    junction_tolerance = max(1.5, 0.045 * width)
+    registered = None
+    crests = _photographed_crests(edges, crown, width)
+    if len(crests) > 1:
         return None
+    if np.linalg.norm(crest_band - crown, axis=1).min() > junction_tolerance:
+        if not crests:
+            return None
+        registered = crests[0]
+        if np.linalg.norm(crest_band - registered, axis=1).min() > junction_tolerance:
+            return None
     tangent = np.gradient(pts, axis=0)
     normal = tangent[:, [1, 0]] * [-1, 1]
     normal /= np.maximum(0.01, np.linalg.norm(normal, axis=1, keepdims=True))
@@ -140,6 +199,22 @@ def roll_outline(edges, detections, checked, base, deck):
     route = cv2.approxPolyDP(np.float32(pts), max(0.6, 0.008 * width), False).reshape(
         -1, 2
     )
+    if registered is not None:
+        # All original face, quadrant and stem checks passed. Join C3 to
+        # the actual delivered polyline, including its simplification.
+        delta = np.diff(route, axis=0)
+        t = np.sum((registered - route[:-1]) * delta, axis=1) / np.maximum(
+            0.001, np.sum(delta**2, axis=1)
+        )
+        projections = route[:-1] + np.clip(t, 0, 1)[:, None] * delta
+        distances = np.linalg.norm(projections - registered, axis=1)
+        joint = projections[distances.argmin()]
+        if (
+            distances.min() > junction_tolerance
+            or cv2.pointPolygonTest(owner, tuple(joint), True) < 0
+        ):
+            return None
+        checked["C3"] = np.stack([joint / size, checked["C3"][1]])
     return route / size
 
 

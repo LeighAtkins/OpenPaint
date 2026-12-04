@@ -25,7 +25,7 @@ export async function tracePrediction(
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = '',
     result: LocalPredictResponse | undefined;
-  while (true) {
+  for (;;) {
     const { value, done } = await reader.read();
     pending += value || '';
     const rows = pending.split('\n');

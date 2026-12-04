@@ -70,6 +70,118 @@ def _photo_seam(edges, seed, radius, arm_clearance=None):
     return path
 
 
+def _square_inner_welt(luma, rail, deck):
+    """Return a sewn welt, an empty unresolved path, or None for an unverified welt style."""
+    back, front = np.asarray(rail)[[0, -1]]
+    span = np.linalg.norm(back - front)
+    if span < 48 or abs(back[0] - front[0]) < 0.53 * span:
+        return None
+    sign = np.sign(back[0] - front[0])
+    slope = (back[1] - front[1]) / (back[0] - front[0])
+    foot = min(deck, key=lambda pt: np.linalg.norm(pt - back))
+    height = foot[1] - back[1]
+    if height < 0.23 * span:
+        return None
+
+    def sample(x, y):
+        x, y = np.broadcast_arrays(x, y)
+        return cv2.remap(luma, np.ascontiguousarray(x, np.float32),
+                         np.ascontiguousarray(y, np.float32), cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
+
+    # The junction at the back is supported by the dark groove below it. Fit
+    # upper/lower pairs to survive an interruption between the two visible ends.
+    ys = np.arange(round(back[1] + 0.17 * height), round(foot[1] - 0.15 * height))
+    if len(ys) < 12:
+        return None
+    center_x = back[0] + (ys - back[1]) * (foot[0] - back[0]) / height
+    radius = max(5, round(0.12 * span))
+    xx = center_x[:, None] + np.arange(-radius, radius + 1)
+    gap = max(2, 0.024 * span)
+    dark = np.minimum(sample(xx - gap, ys[:, None]), sample(xx + gap, ys[:, None])) - sample(xx, ys[:, None])
+    selected = np.argmax(dark - 0.12 * abs(xx - center_x[:, None]), axis=1)
+    wall = xx[np.arange(len(ys)), selected]
+    flank = len(ys) // 3
+    ends = np.arange(0, flank, max(1, flank // 10))
+    left, right = np.meshgrid(ends, len(ys) - 1 - ends)
+    slopes = (wall[right] - wall[left]) / (ys[right] - ys[left])
+    origins = wall[left] - slopes * ys[left]
+    errors = abs(wall[:, None] - (ys[:, None] * slopes.ravel() + origins.ravel()))
+    inliers = errors < max(2, 0.021 * span)
+    good = inliers[:, np.argmax(inliers.sum(axis=0))]
+    if good.mean() <= 0.5 or min(good[:flank].mean(), good[-flank:].mean()) < 0.45:
+        return None
+    if np.median(dark[np.arange(len(ys)), selected][good]) < 10:
+        return None
+    wall_fit = np.polyfit(ys[good], wall[good], 1)
+
+    # Track a narrow strand with a darker flank on either side. A silhouette
+    # or a broad fabric-to-fabric step alone cannot identify the inner welt.
+    steps = np.arange(int((back[0] - front[0]) * sign + 0.16 * span) + 1)
+    x = front[0] + sign * steps
+    seed_y = front[1] + (x - front[0]) * slope
+    radius = max(7, round(0.24 * span))
+    offsets = np.arange(-radius, radius + 1)
+    yy = seed_y[:, None] + offsets
+    nx, ny = np.array([-slope, 1]) / np.hypot(slope, 1)
+    center = sample(x[:, None], yy)
+
+    def prominence(distance):
+        left = sample(x[:, None] + nx * distance, yy + ny * distance)
+        right = sample(x[:, None] - nx * distance, yy - ny * distance)
+        return center - np.maximum(left, right)
+
+    bright = np.maximum(prominence(max(1.4, 0.012 * span)), prominence(max(2.25, 0.019 * span)))
+    bright = cv2.GaussianBlur(bright, (1, 0), max(0.9, 0.007 * span))
+    crossing = np.flatnonzero((x - np.polyval(wall_fit, seed_y)) * sign > 0)
+    if not len(crossing) or crossing[0] < 0.55 * len(steps):
+        return None
+    cost = -np.clip(bright, -4, 30) + 0.09 * abs(offsets)
+    state = np.where(abs(offsets) <= 1, cost[0] + 4 * abs(offsets), np.inf)
+    parents = []
+    for row in cost[1:crossing[0] + 1]:
+        moves = np.stack([np.r_[np.inf, state[:-1]] + 1.6, state, np.r_[state[1:], np.inf] + 1.6])
+        parents.append(moves.argmin(axis=0) - 1)
+        state = row + moves.min(axis=0)
+    trace = [state.argmin()]
+    for move in reversed(parents):
+        trace.append(trace[-1] + move[trace[-1]])
+    indices = np.array(trace[::-1])
+    rows = np.arange(len(indices))
+    ridge = np.c_[x[rows], yy[rows, indices]]
+    strength = bright[rows, indices]
+    sectors = [np.median(group) for group in np.array_split(strength, 8)]
+    if np.median(strength) < 9 or sum(value > 6 for value in sectors) < 5:
+        return None
+
+    # A detected welt with a missing stretch or contact cannot support B2.
+    unresolved = np.empty((0, 2))
+    window = max(5, round(0.045 * span))
+    support = np.convolve((strength > 3).astype(float), np.ones(window) / window, 'valid')
+    if min(sectors) < 5 or support.min() < 0.24:
+        return unresolved
+    if abs(ridge[-1, 0] - np.polyval(wall_fit, ridge[-1, 1])) > max(2, 0.023 * span):
+        return unresolved
+
+    # Verify the same bright piping going down the front cap. Template and
+    # mask agreement at the shared contact alone can survive an occlusion.
+    down = np.arange(1, max(7, round(0.072 * span)))
+    gradients, starts = np.meshgrid(np.linspace(-0.42, 0.42, 7), np.linspace(-0.016 * span, 0.016 * span, 9))
+    xx = front[0] + starts.ravel() + down[:, None] * gradients.ravel()
+    yy = front[1] + down[:, None]
+    gap = max(1.8, 0.017 * span)
+    cord = sample(xx, yy) - np.maximum(sample(xx - gap, yy), sample(xx + gap, yy))
+    near, far = np.array_split(cord, 2)
+    if np.max(np.minimum(np.median(near, axis=0), np.median(far, axis=0))) < 5:
+        return unresolved
+    solid = np.flatnonzero(strength >= 5)
+    if not len(solid) or len(strength) - 1 - solid[-1] > max(3, 0.027 * span):
+        return unresolved
+    ridge = ridge[:solid[-1] + 1].copy()
+    ridge[0] = front
+    return cv2.approxPolyDP(np.float32(ridge[::-1]), 0.65, False).reshape(-1, 2)
+
+
 def inner_arm_paths(edges, detections, raw, kept, guide):
     seat, front, cap = kept.get("A2"), raw.get("A4"), kept.get("C2")
     if not seat or not front or not cap:
@@ -212,3 +324,33 @@ def inner_arm_paths(edges, detections, raw, kept, guide):
                 add("B2", path, "upper inner-arm edge between the back and front cap piping")
     return out
 
+
+def refine_named_square_b2(rgb, line, seat, detections):
+    """Refine only the final named tape, after the intermediate shoulder checks."""
+    size = np.array(rgb.shape[1::-1])
+    tips = _ends(line, size)
+    deck = _ends(seat, size)
+    luma = cv2.GaussianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), (3, 3), 0).astype(np.float32)
+    welt = _square_inner_welt(luma, tips, deck)
+    if welt is None:
+        return line
+    if not len(welt):
+        return None
+
+    # The terminal strand must remain on the owning arm. A continuation along
+    # the backrest is a different seam even when its brightness also matches.
+    cap_tip = tips[-1]
+    side = int(cap_tip[0] > deck[:, 0].mean())
+    owners = [np.float32(poly) for cls, confidence, poly in detections
+              if cls == side and confidence >= 0.45 and len(poly) >= 3]
+    if not owners:
+        return None
+    owner = max(owners, key=lambda poly: cv2.pointPolygonTest(poly, tuple(cap_tip), True))
+    allowance = max(2, 0.035 * np.linalg.norm(tips[-1] - tips[0]))
+    if any(cv2.pointPolygonTest(owner, tuple(pt), True) < -allowance for pt in _stations(welt)):
+        return None
+    coord = welt / size
+    first, last = coord[[0, -1]]
+    return dict(line, isCurve=True, x1=first[0], y1=first[1], x2=last[0], y2=last[1],
+                curvePoints=coord.tolist(),
+                geometrySource="Bright welt on the inside arm, between the cap and the photographed arm/backrest junction.")

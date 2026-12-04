@@ -1,19 +1,23 @@
 import './styles/auto-lines-examples.css';
 import { guideUrl, showStage, tracePrediction } from './modules/ui/auto-lines-trace';
 import type { TraceEvent } from './modules/ui/auto-lines-trace';
-import type { MatchedTemplate } from './modules/ui/local-line-predict';
+import type { LocalPredictResponse, MatchedTemplate } from './modules/ui/local-line-predict';
 
+const reviewFitVersion = 94;
 type Pt = [number, number];
-type Line = {
+interface Line {
   label: string;
   points: Pt[];
   curve: boolean;
   hiddenFrom?: number;
   geometrySource?: string;
+  faceOwner?: string;
+  physicalLandmarks?: { feature: string; point: Pt }[];
+  geometryEvidence?: Record<string, unknown>;
   baseLabel?: string;
   cushionIndex?: number;
-};
-type Work = {
+}
+interface Work {
   fitVersion?: number;
   lines: Line[];
   original: Line[];
@@ -21,16 +25,25 @@ type Work = {
   ran: boolean;
   reviewGuide?: string | null;
   unresolved?: string[];
+  backrestConflict?: string;
+  rearWidthInspection?: { line: Line; reason: string; sides: { tip: Pt; seam: Pt[]; material: Pt[] }[] };
+  lowerCapBoundary?: { station: string; points: Pt[]; curve: boolean };
+  rolledCapInspection?: { route: Pt[]; oppositeRoute: Pt[]; foot: Pt; outerTurn: Pt; observedCord?: Pt[]; reason?: string };
+  squareCapInspection?: { route: Pt[]; armOutline: Pt[]; reason: string };
   registeredFace?: { labels: string[]; points: Pt[]; extraPanels?: Pt[][] };
-};
+}
 const references: Record<string, [string, string]> = {
   'visible-face': ['Visible panel spans', '/auto-lines-examples/visible-face.svg'],
   'square-front': ['Square-arm front', '/auto-lines-examples/square-front.svg'],
   'rolled-front': ['Rolled-arm front', '/auto-lines-examples/rolled-front.svg'],
   'rolled-side': ['Rolled arm, high back (side)', '/cw-svgs/CS1L-RA-HB/side.svg'],
+  'short-back-side': ['Square arm, short back (side)', '/cw-svgs/CS1L-SA-SB/side.svg'],
   'sloped-side': ['Sloped arm, short back (side)', '/cw-svgs/CS3B-SLA-SB/side.svg'],
   'square-side': ['Square-arm high back · side', '/auto-lines-examples/square-side.svg'],
   'square-back': ['Back panel', '/auto-lines-examples/square-back.svg'],
+  'l-chaise': ['CC-L · L-shaped cushion', '/cw-svgs/CC-L/cushion.svg'],
+  'knife-edge': ['CC-KE · knife-edge cushion', '/cw-svgs/CC-KE/cushion.svg'],
+  'rounded-l': ['CC-RL · Rounded L-shaped cushion', '/cw-svgs/CC-RL/cushion.svg'],
   'rounded-t': ['CC-RT - rounded T cushion', '/cw-svgs/CC-RT/cushion.svg'],
   boxed: ['CC-BE · box cushion', '/cw-svgs/CC-BE/cushion.svg'],
   bolster: ['CC-BOL · bolster', '/cw-svgs/CC-BOL/cushion.svg'],
@@ -44,7 +57,7 @@ const examples = [
   ['bolster', 'Bolster', 'cushion', '/cw-svgs/CC-BOL/cushion.svg'],
 ];
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-type Example = { id: string; name: string; view: string; reference?: string; src: string };
+interface Example { id: string; name: string; view: string; reference?: string; src: string }
 const studio: Example[] = examples.map(([id, name, view, reference]) => ({
   id: id!,
   name: name!,
@@ -91,11 +104,60 @@ function incoming(line: any): Line {
     curve: !!curve,
     hiddenFrom: line.hiddenFrom,
     geometrySource: line.geometrySource,
+    faceOwner: line.faceOwner,
+    physicalLandmarks: line.physicalLandmarks?.map((landmark: { feature: string; point: Pt }) => ({
+      feature: landmark.feature, point: pt(...landmark.point),
+    })),
+    geometryEvidence: line.geometryEvidence,
     baseLabel: line.baseLabel,
     cushionIndex: line.cushionIndex,
   };
 }
-function route(line: Line) {
+function normalizedPoint(value: unknown): value is Pt {
+  return Array.isArray(value) && value.length === 2 &&
+    value.every(n => Number.isFinite(n) && n >= 0 && n <= 1);
+}
+function drawingPoint([x, y]: Pt): Pt {
+  return [1000 * x, 1000 * y];
+}
+function capInspection(proposal: LocalPredictResponse['rolledC2Proposal']): Work['rolledCapInspection'] {
+  if (proposal?.status !== 'unresolved') return;
+  const { route, oppositeRoute, foot, outerTurn } = proposal;
+  if (!Array.isArray(route) || !Array.isArray(oppositeRoute) || route.length < 2 || oppositeRoute.length < 2) return;
+  const points = [...route, ...oppositeRoute, foot, outerTurn];
+  if (!points.every(normalizedPoint)) return;
+  const cord = proposal.observedCord;
+  const observedCord = Array.isArray(cord) && cord.length >= 2 && cord.every(normalizedPoint)
+    ? cord.map(drawingPoint) : undefined;
+  return { route: route.map(drawingPoint), oppositeRoute: oppositeRoute.map(drawingPoint), foot: drawingPoint(foot), outerTurn: drawingPoint(outerTurn), observedCord, reason: proposal.reason };
+}
+function squareInspection(proposal: LocalPredictResponse['squareC2Proposal']): Work['squareCapInspection'] {
+  if (!proposal) return;
+  const { route, armOutline, reason } = proposal;
+  if (!Array.isArray(route) || route.length < 2 || !route.every(normalizedPoint) ||
+      !Array.isArray(armOutline) || armOutline.length < 3 || !armOutline.every(normalizedPoint) ||
+      typeof reason !== 'string' || !reason.trim()) return;
+  return { route: route.map(drawingPoint), armOutline: armOutline.map(drawingPoint), reason };
+}
+function rearWidthInspection(data: LocalPredictResponse): Work['rearWidthInspection'] {
+  const conflict = data.unresolvedRearWidth;
+  if (data.reviewGuide !== 'square-back' || !data.unresolvedLabels?.includes('L2') ||
+      data.lines?.some(line => line.label === 'L2') || conflict?.rejectedLine?.label !== 'L2' ||
+      !Array.isArray(conflict.sides) || !conflict.sides.length || typeof conflict.reason !== 'string') return;
+  const tip = conflict.rejectedLine;
+  if (!normalizedPoint([tip.x1, tip.y1]) || !normalizedPoint([tip.x2, tip.y2]) ||
+      (tip.curvePoints && !tip.curvePoints.every(normalizedPoint))) return;
+  const sides: NonNullable<Work['rearWidthInspection']>['sides'] = [];
+  for (const side of conflict.sides) {
+    if (!normalizedPoint(side.namedTip) || !Array.isArray(side.observedInboardSeam) ||
+        side.observedInboardSeam.length < 2 || !side.observedInboardSeam.every(normalizedPoint) ||
+        !Array.isArray(side.returnClothWitnesses) || !side.returnClothWitnesses.every(normalizedPoint)) return;
+    sides.push({ tip: drawingPoint(side.namedTip), seam: side.observedInboardSeam.map(drawingPoint),
+      material: side.returnClothWitnesses.map(drawingPoint) });
+  }
+  return { line: incoming(tip), reason: conflict.reason, sides };
+}
+function route(line: Pick<Line, 'points' | 'curve'>) {
   const [a, b, c] = line.points;
   if (line.curve && a && b && c)
     return (
@@ -103,27 +165,136 @@ function route(line: Line) {
     );
   return 'M ' + line.points.join(' L ');
 }
+
+const endpointInspection = el('endpoint-inspection');
+const endpointInk = el<HTMLInputElement>('endpoint-ink');
+const endpointFigures = Array.from(endpointInspection.querySelectorAll('figure'));
+
+function showEndpoints(line?: Line, rejection?: Work['rearWidthInspection']) {
+  const first = line?.points[0];
+  const last = line?.points.at(-1);
+  const w = photo.naturalWidth, h = photo.naturalHeight;
+  // A closed wrap has no two distinct ends on the photograph.
+  const span = first && last ? Math.hypot((last[0]-first[0])*w/1000, (last[1]-first[1])*h/1000) : 0;
+  endpointInspection.hidden = !line || !photo.complete || span < 1 || line.hiddenFrom !== undefined;
+  if (endpointInspection.hidden || !line || !first || !last) return;
+  el('endpoint-heading').textContent = `${line.label} endpoints`;
+  const width = Math.min(w, 2*h, Math.max(24, Math.min(Math.max(w,h)*0.17, span*0.72)));
+  const height = width / 2;
+  endpointFigures.forEach((figure, index) => {
+    const point = index === 0 ? first : last;
+    const other = index === 0 ? last : first;
+    const x = point[0]*w/1000, y = point[1]*h/1000;
+    const left = Math.min(w-width, Math.max(0, x-width/2));
+    const top = Math.min(h-height, Math.max(0, y-height/2));
+    const canvas = figure.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(photo, left, top, width, height, 0, 0, canvas.width, canvas.height);
+    if (endpointInk.checked) {
+      const zoom = canvas.width / width;
+      const path = new Path2D();
+      path.addPath(new Path2D(route(line)), new DOMMatrix([w*zoom/1000,0,0,h*zoom/1000,-left*zoom,-top*zoom]));
+      ctx.strokeStyle = '#ffa52d';
+      ctx.lineWidth = 2;
+      ctx.stroke(path);
+      ctx.beginPath();
+      ctx.arc((x-left)*zoom,(y-top)*zoom,7,0,2*Math.PI);
+      ctx.stroke();
+    }
+    let caption = line.physicalLandmarks?.[index]?.feature ?? (index === 0 ? 'Start' : 'End');
+    if (work.reviewGuide === 'square-back' && ['L1','L2'].includes(line.label)) {
+      const side = point[0] < other[0] ? 'Left' : 'Right';
+      caption = `${side} rear-panel corner at the ${line.label === 'L2' ? 'lower hem' : 'upper edge'}`;
+      if (rejection) {
+        const onReturn = rejection.sides.some(({ tip }) =>
+          Math.hypot(tip[0]-point[0], tip[1]-point[1]) < Math.hypot(tip[0]-other[0], tip[1]-other[1]));
+        caption = onReturn ? `${side} endpoint on the folded side panel` : `${side} endpoint of the rejected route`;
+      }
+    }
+    figure.querySelector('figcaption')!.textContent = caption;
+    canvas.setAttribute('aria-label', `${line.label}, ${caption}, original photo detail`);
+  });
+}
+endpointInk.onchange = render;
+photo.addEventListener('load', render);
+
 function draw(name: string, attrs: Record<string, string | number>) {
   const node = document.createElementNS(ns, name);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
   svg.append(node);
   return node;
 }
+const boundarySelection = -2;
+const proposalSelection = -3;
+const rearWidthSelection = -4;
 const defaultHelp = el('help').textContent;
+function handleSpacing(line: Line) {
+  return line.physicalLandmarks?.length === 2 && line.points.length > 5
+    ? Math.max(1, (line.points.length - 1) / 4)
+    : 1;
+}
 function render() {
   svg.replaceChildren();
   el('labels').replaceChildren();
   const picked = work.lines[selected];
+  const rearWidth = work.rearWidthInspection;
+  const inspectingRear = selected === rearWidthSelection && !!rearWidth;
+  const boundary = work.lowerCapBoundary;
+  const inspectingBoundary = selected === boundarySelection && !!boundary;
+  const proposal = work.squareCapInspection ?? work.rolledCapInspection;
+  const inspectingProposal = selected === proposalSelection && !!proposal;
+  const inspectingSquare = inspectingProposal && 'armOutline' in proposal;
+  const observedProposal = inspectingProposal && 'observedCord' in proposal && proposal.observedCord?.length
+    ? proposal : undefined;
+  const inspectedTape: Line | undefined = observedProposal ? {
+    label: 'C2', curve: false, points: observedProposal.route,
+    physicalLandmarks: [
+      { feature: 'Tentative outside endpoint', point: observedProposal.route[0]! },
+      { feature: 'Inner piping at the proposed height', point: observedProposal.route.at(-1)! },
+    ],
+  } : undefined;
+  showEndpoints(inspectingRear ? rearWidth.line : inspectedTape ?? picked, inspectingRear ? rearWidth : undefined);
+  if (inspectingRear) el('endpoint-heading').textContent = 'Rejected L2 endpoints';
+  if (inspectedTape) el('endpoint-heading').textContent = 'Proposed C2 endpoints';
   const selection = picked?.cushionIndex !== undefined
     ? `Cushion ${picked.cushionIndex + 1} · Guide ${picked.baseLabel}.`
     : picked?.label;
-  el('help').textContent = selection
-    ? [selection, picked?.geometrySource && `Original placement · ${picked.geometrySource}`, 'Drag a handle to adjust the line.'].filter(Boolean).join(' ')
-    : defaultHelp;
+  const landmarks = picked?.physicalLandmarks ?? [];
+  const section = picked?.geometryEvidence;
+  const weave = section?.method === 'native-transverse-crown' ? section.nativeWeaveBoundary : undefined;
+  const crownSeam = Array.isArray(weave) && weave.length >= 2 && weave.every(normalizedPoint)
+    ? weave.map(drawingPoint) : undefined;
+  const capAnchors = section?.method === 'rolled-cap-flank-check'
+    ? [section.outerTurn, section.foot, section.innerFoot].filter(
+        (point): point is Pt => Array.isArray(point) && point.length === 2 &&
+          point.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1),
+      )
+    : [];
+  el('help').textContent = picked
+    ? [
+        selection,
+        picked.faceOwner && `Face · ${picked.faceOwner}.`,
+        ...landmarks.map(({ feature }, index) => `Contact ${index + 1} · ${feature}.`),
+        picked.geometrySource && `Original placement · ${picked.geometrySource}`,
+        landmarks.length && 'Teal rings show the original contacts.',
+        capAnchors.length === 3 && 'Gold dots show the under-roll turn and the two ends of the foot piping.',
+        crownSeam && 'The gold line follows the change in weave across the crown.',
+        'Drag a white handle to adjust the line.',
+      ].filter(Boolean).join(' ')
+    : inspectingBoundary ? boundary.station + '. C2 crosses the upright above the dashed boundary.'
+      : inspectingProposal ? [proposal.reason ?? 'C2 is unresolved.', inspectingSquare
+        ? 'The dashed path follows the proposed cap edge. Rings mark the tentative crown and hem contacts.'
+        : observedProposal ? 'Teal traces the inner piping. The dashed line shows the proposed crossing.'
+        : 'Dashed lines show the candidate crossings. Rings show the turn beneath the right roll and the foot of its upright.'].join(' ')
+        : inspectingRear ? rearWidth.reason + ' Gold follows the rear-panel seam. Teal dots mark the adjoining fabric.' : defaultHelp;
   const face = work.registeredFace;
-  const showFace = !!picked && !!face && face.labels.includes(picked.label);
-  if (showFace) {
-    for (const polygon of [face.points, ...(face.extraPanels ?? [])]) draw('polygon', {
+  const arm = section?.armOutline;
+  const armOutline = inspectingSquare ? proposal.armOutline :
+    Array.isArray(arm) && arm.length >= 3 && arm.every(normalizedPoint) ? arm.map(drawingPoint) : undefined;
+  const visibleFaces = armOutline ? [armOutline] :
+    picked && face?.labels.includes(picked.label) ? [face.points, ...(face.extraPanels ?? [])] : [];
+  for (const polygon of visibleFaces) draw('polygon', {
       points: polygon.join(' '),
       fill: '#13a98b',
       'fill-opacity': 0.14,
@@ -132,10 +303,13 @@ function render() {
       'vector-effect': 'non-scaling-stroke',
       'pointer-events': 'none',
       'aria-label': 'Photographed face used by Auto Lines',
-    });
-  }
-  el('face-note').hidden = !showFace;
+  });
+  el('face-note').hidden = visibleFaces.length === 0;
+  el('face-note').textContent = armOutline
+    ? 'Green outlines the arm used to locate the cap edge.'
+    : 'Green shows the face used for the original measurement.';
   const anchors: Pt[] = [];
+  const labelLayer = document.createElementNS(ns, 'g');
   work.lines.forEach((line, i) => {
     const split = line.hiddenFrom;
     const color = selected === i ? '#b61a52' : split === undefined ? '#006cda' : '#08754f';
@@ -185,6 +359,14 @@ function render() {
       fill: color,
     });
     label.textContent = line.label;
+    label.setAttribute('class', 'tape-label');
+    label.addEventListener('click', () => {
+      if (busy) return;
+      stopPlayback();
+      selected = i;
+      render();
+    });
+    labelLayer.append(label);
     const button = document.createElement('button');
     button.textContent = line.label;
     if (line.cushionIndex !== undefined)
@@ -197,9 +379,121 @@ function render() {
     };
     el('labels').append(button);
   });
-  if (selected >= 0)
-    work.lines[selected]?.points.forEach(([x, y], p) =>
+  if (boundary) {
+    const button = document.createElement('button');
+    button.textContent = 'Inspect lower cap boundary';
+    button.dataset.inspect = 'boundary';
+    button.disabled = busy;
+    button.setAttribute('aria-pressed', String(inspectingBoundary));
+    button.onclick = () => {
+      stopPlayback();
+      selected = inspectingBoundary ? -1 : boundarySelection;
+      render();
+      el('labels').querySelector<HTMLButtonElement>('[data-inspect="boundary"]')?.focus();
+    };
+    el('labels').append(button);
+    if (inspectingBoundary) draw('path', {
+      d: route(boundary),
+      fill: 'none',
+      stroke: '#944700',
+      'stroke-width': 3,
+      'stroke-dasharray': '7 4',
+      'vector-effect': 'non-scaling-stroke',
+      'pointer-events': 'none',
+      'aria-label': 'Observed lower cap boundary',
+    });
+  }
+  if (proposal) {
+    const button = document.createElement('button');
+    button.textContent = 'Inspect unresolved C2';
+    button.dataset.inspect = 'proposal';
+    button.disabled = busy;
+    button.setAttribute('aria-pressed', String(inspectingProposal));
+    button.onclick = () => {
+      stopPlayback();
+      selected = inspectingProposal ? -1 : proposalSelection;
+      render();
+      el('labels').querySelector<HTMLButtonElement>('[data-inspect="proposal"]')?.focus();
+    };
+    el('labels').append(button);
+    if (inspectingProposal) {
+      const square = 'armOutline' in proposal;
+      if (observedProposal?.observedCord) draw('path', {
+        d: route({ points: observedProposal.observedCord, curve: false }), fill: 'none', stroke: '#007b6a',
+        'stroke-width': 3, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none',
+        'aria-label': 'Observed piping at the inner endpoint',
+      });
+      for (const points of square ? [proposal.route] : [proposal.route, proposal.oppositeRoute]) draw('path', {
+        d: route({ points, curve: false }), fill: 'none', stroke: '#a84600',
+        'stroke-width': 3, 'stroke-dasharray': '6 4', 'vector-effect': 'non-scaling-stroke',
+        'pointer-events': 'none', 'aria-label': square ? 'Tentative square-arm C2 path' : 'Possible C2 cap crossing',
+      });
+      const contacts = square ? [proposal.route[0]!, proposal.route.at(-1)!] : [proposal.outerTurn, proposal.foot];
+      contacts.forEach(([x, y], index) => draw('circle', {
+        cx: x, cy: y, r: 7, fill: 'none', stroke: '#006a66', 'stroke-width': 2,
+        'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none',
+        'aria-label': square ? ['Tentative crown contact', 'Tentative hem contact'][index]! :
+          ['Observed under-roll turn', 'Observed upright foot'][index]!,
+      }));
+    }
+  }
+  if (rearWidth) {
+    const button = document.createElement('button');
+    button.textContent = 'Inspect unresolved L2';
+    button.setAttribute('aria-pressed', String(inspectingRear));
+    button.dataset.inspect = 'rear-width';
+    button.onclick = () => {
+      stopPlayback();
+      selected = inspectingRear ? -1 : rearWidthSelection;
+      render();
+      el('labels').querySelector<HTMLButtonElement>('[data-inspect="rear-width"]')?.focus();
+    };
+    el('labels').append(button);
+    if (inspectingRear) {
+      draw('path', { d: route(rearWidth.line), fill: 'none', stroke: '#b24e00', 'stroke-width': 2,
+        'stroke-dasharray': '5 5', 'vector-effect': 'non-scaling-stroke', 'aria-label': 'Rejected L2 path' });
+      for (const side of rearWidth.sides) {
+        draw('polyline', { points: side.seam.join(' '), fill: 'none', stroke: '#ffc640',
+          'stroke-width': 2, 'vector-effect': 'non-scaling-stroke', 'aria-label': 'Observed rear-panel seam' });
+        for (const [cx, cy] of side.material) draw('circle', { cx, cy, r: 3, fill: '#00bba7' });
+        draw('circle', { cx: side.tip[0], cy: side.tip[1], r: 6, fill: 'none', stroke: '#b24e00',
+          'stroke-width': 2, 'vector-effect': 'non-scaling-stroke', 'aria-label': 'Rejected endpoint' });
+      }
+    }
+  }
+  svg.append(labelLayer);
+  if (picked) {
+    if (crownSeam) draw('polyline', {
+      points: crownSeam.map(([x, y]) => `${x},${y}`).join(' '),
+      fill: 'none', stroke: '#ffc640', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke',
+      'pointer-events': 'none', 'aria-label': 'Photographed change in weave across the crown',
+    });
+    for (const [x, y] of capAnchors) {
       draw('circle', {
+        cx: 1000 * x, cy: 1000 * y, r: 5, fill: '#ffc640', stroke: '#43310c',
+        'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none',
+        'aria-label': 'Observed landmark defining the guide crossing height',
+      });
+    }
+    for (const { point: [x, y], feature } of landmarks) {
+      draw('circle', {
+        class: 'original-contact',
+        cx: x,
+        cy: y,
+        r: 15,
+        fill: 'none',
+        stroke: '#08776e',
+        'stroke-width': 2,
+        'vector-effect': 'non-scaling-stroke',
+        'pointer-events': 'none',
+        'aria-label': `Original contact · ${feature}`,
+      });
+    }
+    const spacing = handleSpacing(picked);
+    picked.points.forEach(([x, y], p) => {
+      if (p !== Math.round(Math.round(p / spacing) * spacing)) return;
+      // Each handle moves the surrounding samples of the original dense trace.
+      const handle = draw('circle', {
         cx: x,
         cy: y,
         r: 8,
@@ -209,8 +503,16 @@ function render() {
         'data-point': p,
         'data-line': selected,
         cursor: 'grab',
-      })
-    );
+      });
+      const landmark = p === 0 ? picked.physicalLandmarks?.[0] :
+        p === picked.points.length - 1 ? picked.physicalLandmarks?.at(-1) : undefined;
+      if (landmark) {
+        const title = document.createElementNS(ns, 'title');
+        title.textContent = landmark.feature;
+        handle.append(title);
+      }
+    });
+  }
   remove.disabled = selected < 0 || busy;
   undo.disabled = !history.length || busy;
   download.disabled = !work.ran || busy;
@@ -338,18 +640,20 @@ function openExample(example: Example) {
     if (saved && Array.isArray(saved.lines) && Array.isArray(saved.original)) {
       const untouchedOldPrediction =
         saved.ran &&
-        saved.fitVersion !== 27 &&
+        (saved.fitVersion ?? 0) < reviewFitVersion &&
         JSON.stringify(saved.lines) === JSON.stringify(saved.original);
       if (!untouchedOldPrediction) work = saved;
     }
-  } catch {}
+  } catch {
+    // An unreadable local draft leaves the clean photo selected.
+  }
   photo.src = example.src;
   photo.alt = example.name;
   el('name').textContent = example.name;
   el('stages').replaceChildren();
   el('status').textContent = !work.ran
     ? 'Ready'
-    : work.fitVersion !== 27
+    : (work.fitVersion ?? 0) < reviewFitVersion
       ? 'Earlier drawing restored. Run Auto Lines to try the updated fit.'
       : 'Restored your drawing.' + unresolvedStatus();
   Array.from(el('examples').children).forEach((b, j) =>
@@ -374,7 +678,9 @@ examples.forEach(([id, title], i) => {
 guideSelect.onchange = reference;
 function unresolvedStatus() {
   if (work.reviewGuide === null) return ' No supported guide fit.';
-  return work.unresolved?.length ? ' Unresolved: ' + work.unresolved.join(', ') + '.' : '';
+  if (!work.unresolved?.length) return '';
+  const detail = work.unresolved.includes('A3') && work.backrestConflict ? ' ' + work.backrestConflict : '';
+  return ' Unresolved: ' + work.unresolved.join(', ') + '.' + detail;
 }
 function point(e: PointerEvent): Pt {
   const r = svg.getBoundingClientRect();
@@ -402,12 +708,13 @@ svg.onpointermove = e => {
   const [x, y] = point(e),
     d = drag,
     clamp = (v: number) => Math.min(1000, Math.max(0, v));
-  work.lines[selected]!.points = d.points.map((p, i) =>
-    d.handle < 0 || i === d.handle
-      ? [clamp(p[0] + x - d.origin[0]), clamp(p[1] + y - d.origin[1])]
-      : p
-  );
   const edited = work.lines[selected]!;
+  const spacing = handleSpacing(edited);
+  edited.points = d.points.map((p, i) => {
+    const weight = d.handle < 0 ? 1 : Math.max(0, 1 - Math.abs(i - d.handle) / spacing);
+    if (weight === 0) return p;
+    return [clamp(p[0] + weight * (x - d.origin[0])), clamp(p[1] + weight * (y - d.origin[1]))];
+  });
   if (edited.hiddenFrom !== undefined) {
     const last = edited.points.length - 1;
     if (d.handle === last) edited.points[0] = [...edited.points[last]!];
@@ -560,6 +867,14 @@ run.onclick = async () => {
     if (data.reviewGuide === undefined)
       throw Error('The updated GPU fitter is starting. Try again shortly.');
     const lines = (data.lines || []).map(incoming);
+    const unresolvedC2 = data.unresolvedLabels?.includes('C2') && !lines.some(line => line.label === 'C2');
+    const candidate = data.unresolvedCapCandidate;
+    let lowerCapBoundary: Work['lowerCapBoundary'];
+    if (data.rolledC2Station && unresolvedC2 && candidate?.label === 'C2' &&
+        candidate.geometryRole === 'lower cap boundary') {
+      const { points, curve } = incoming(candidate);
+      lowerCapBoundary = { station: data.rolledC2Station, points, curve };
+    }
     await animation;
     checkpoint();
     work = {
@@ -569,6 +884,11 @@ run.onclick = async () => {
       original: structuredClone(lines),
       reviewGuide: data.reviewGuide,
       unresolved: data.unresolvedLabels,
+      backrestConflict: data.unresolvedA3?.reason,
+      rearWidthInspection: rearWidthInspection(data),
+      lowerCapBoundary,
+      rolledCapInspection: unresolvedC2 && data.reviewGuide !== 'square-front' ? capInspection(data.rolledC2Proposal) : undefined,
+      squareCapInspection: unresolvedC2 && data.reviewGuide === 'square-front' ? squareInspection(data.squareC2Proposal) : undefined,
       registeredFace: data.vectorFaceEvidence?.panel?.length
         ? {
             labels: data.vectorFaceEvidence.panelLabels ?? data.vectorFaceEvidence.applied,

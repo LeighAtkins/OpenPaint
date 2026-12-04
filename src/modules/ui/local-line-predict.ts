@@ -60,6 +60,29 @@ export interface LocalPredictResponse {
   };
   originalTemplate?: string | null;
   unresolvedLabels?: string[];
+  unresolvedA3?: { reason: string };
+  unresolvedRearWidth?: {
+    reason: string;
+    rejectedLine: { label: string; x1: number; y1: number; x2: number; y2: number; curvePoints?: [number, number][] };
+    sides: { side: 'left' | 'right'; namedTip: [number, number]; observedInboardSeam: [number, number][]; returnClothWitnesses: [number, number][] }[];
+  };
+  rolledC2Station?: string;
+  rolledC2Proposal?: {
+    status: 'unresolved';
+    reason?: string;
+    route: [number, number][];
+    oppositeRoute: [number, number][];
+    observedCord?: [number, number][];
+    originalRoute?: [number, number][];
+    foot: [number, number];
+    outerTurn: [number, number];
+  };
+  squareC2Proposal?: {
+    route: [number, number][];
+    armOutline: [number, number][];
+    reason: string;
+  };
+  unresolvedCapCandidate?: { label: string; geometryRole?: string; curvePoints?: [number, number][]; x1?: number; y1?: number; x2?: number; y2?: number };
   matchedTemplates?: MatchedTemplate[];
   cushionInstances?: CushionInstance[];
   activeCushionIndex?: number | 'all' | null;

@@ -3,6 +3,33 @@ import cv2
 import numpy as np
 
 
+def _nearby_crown(edges, crown, cx, panel_height):
+    """Find a displaced mask edge only when the photo confirms both shoulders."""
+    route = edges.follow(np.asarray(crown) / edges.size, max(3, round(0.055 * panel_height)))
+    if route is None:
+        return None
+    x, y = np.rint(route * edges.size).astype(int).T
+    delta = max(2, round(0.019 * panel_height))
+    if min(x) < 0 or max(x) >= edges.size[0] or min(y) < delta or max(y) + delta >= edges.size[1]:
+        return None
+    step = edges.luma[y + delta, x] - edges.luma[y - delta, x]
+    # Repeated high-contrast print can lie near the outline. Require a
+    # consistent foreground/background transition across the whole band.
+    polarity = np.sign(np.median(step))
+    if any(np.median(polarity * band) < 12 for band in np.array_split(step, 5)):
+        return None
+    if not np.all(np.diff(x) > 0) or not x[0] < cx < x[-1]:
+        return None
+    # The shoulders can agree across a narrow occluder. Check the actual
+    # tape endpoint and both neighboring columns on the recovered edge.
+    columns = np.arange(cx - 1, cx + 2)
+    heights = np.rint(np.interp(columns, x, y)).astype(int)
+    crossing = edges.luma[heights + delta, columns] - edges.luma[heights - delta, columns]
+    if np.min(polarity * crossing) < 12:
+        return None
+    return float(np.interp(cx, x, y))
+
+
 def backrest_slices(edges, detections, seat, vectors=None, face_out=None):
     """Return supported slices, or None when the seat/back junction is unverified."""
     if not seat:
@@ -120,8 +147,12 @@ def backrest_slices(edges, detections, seat, vectors=None, face_out=None):
             col = edges.luma[y - delta:y + delta + 1, x]
             steps.append(np.median(col[-delta:]) - np.median(col[:delta]))
     coherent = steps and max(np.mean(np.array(steps) > 7), np.mean(np.array(steps) < -7)) >= 0.76
-    if len(crown) >= 17 and (edges.support(np.array(crown) / size) >= 0.76 or coherent):
-        result["A3"] = (np.array([[cx, top], center]) / size, source)
+    if len(crown) >= 17:
+        crest = top
+        if edges.support(np.array(crown) / size) < 0.76 and not coherent:
+            crest = _nearby_crown(edges, crown, cx, foot - top)
+        if crest is not None:
+            result["A3"] = (np.array([[cx, crest], center]) / size, source)
     # Find the highest continuous contact on each wall independently. The
     # near end of a sloping arm can be much lower than its rear junction.
     contacts = []

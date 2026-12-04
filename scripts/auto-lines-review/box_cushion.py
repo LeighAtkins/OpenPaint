@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from cushion_outline import owned_outline, texture_outline
+from cushion_outline import owned_outline, texture_outline, trace_ridge_offsets
 
 
 def _sample_arc(poly, start, end, count=75):
@@ -28,21 +28,6 @@ def _soft_corners(poly, vertices):
     return result
 
 
-def _trace_offsets(reward, steps):
-    """Trace the connected ridge with the least lateral movement between samples."""
-    penalty = .95 * abs(steps[:, None] - steps)
-    best = reward[0]
-    parents = []
-    for row in reward[1:]:
-        scores = best[:, None] - penalty
-        parents.append(scores.argmax(axis=0))
-        best = row + scores.max(axis=0)
-    indices = [best.argmax()]
-    for parent in reversed(parents):
-        indices.append(parent[indices[-1]])
-    return indices[::-1]
-
-
 def _front_piping(rim, rear, depth, edges):
     # The detected outline can follow the underside or floor. Look inside it
     # for the upper piping and require consistent contrast along the width.
@@ -65,7 +50,7 @@ def _front_piping(rim, rear, depth, edges):
     rows = np.arange(len(rim))
     for contrast in (upper-lower, lower-upper, ridge, -ridge):
         response = np.clip(cv2.GaussianBlur(contrast, (1, 3), 0), 0, 40)
-        indices = _trace_offsets(response - .9*steps/radius, steps)
+        indices = trace_ridge_offsets(response - .9*steps/radius, steps)
         values = response[rows, indices]
         strength = min(np.median(g) for g in np.array_split(values[5:-5], 6))
         if best is None or strength > best[0]:
@@ -80,7 +65,7 @@ def _front_piping(rim, rear, depth, edges):
     allowed = steps <= typical + max(3, depth*.018)
     offsets = steps[allowed]
     response = response[:, allowed]
-    indices = _trace_offsets(response - .65*abs(offsets-typical), offsets)
+    indices = trace_ridge_offsets(response - .65*abs(offsets-typical), offsets)
     values = response[rows, indices]
     if min(np.median(g) for g in np.array_split(values[3:-3], 6)) < 5:
         return None
@@ -237,7 +222,7 @@ def _sewn_edge(rim, rear, depth, edges, outer_band, paired, poly):
             minimum = 0.034 if polarity == 1 else (-0.032 if outer_band else 0.008)
             allowed = (inset >= minimum * depth) & (inset <= 0.18 * depth)
             reward = np.where(allowed, np.clip(response, -5, 16), -100.0)
-            indices = np.asarray(_trace_offsets(reward, offsets * 2.5))
+            indices = np.asarray(trace_ridge_offsets(reward, offsets * 2.5))
             rows = np.arange(len(t))
             values = response[rows, indices]
             bands = np.array([np.median(part) for part in np.array_split(values, 8)])
@@ -332,7 +317,7 @@ def _sewn_edge(rim, rear, depth, edges, outer_band, paired, poly):
     score = np.where(
         near, np.clip(response, -5, 18) - 0.16 * abs(offsets - smooth[:, None]), -100.0
     )
-    indices = np.asarray(_trace_offsets(score, offsets * 2))
+    indices = np.asarray(trace_ridge_offsets(score, offsets * 2))
     profile = cv2.GaussianBlur(offsets[indices][None], (9, 1), 1.8)[0]
     route = chord + profile[:, None] * normal
     # Track only through the two turns supported by the photograph. Interior
@@ -355,6 +340,188 @@ def _sewn_edge(rim, rear, depth, edges, outer_band, paired, poly):
     arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(route, axis=0), axis=1))]
     return np.column_stack(
         [np.interp(np.linspace(0, arc[-1], len(rear)), arc, c) for c in route.T]
+    )
+
+
+def _paired_rail_model(segments, floor, stations, width, depth):
+    """Identify two separately observed edges across the width of one pad."""
+    if not len(segments):
+        return None
+    delta = segments[:, 1] - segments[:, 0]
+    x, y = segments.mean(axis=1).T
+    u = x / width
+    relevant = (
+        (abs(delta[:, 0]) > 0.025 * width)
+        & (abs(delta[:, 1]) < 0.30 * abs(delta[:, 0]))
+        & (u > -0.07)
+        & (u < 1.07)
+    )
+    inset = y - np.interp(x, stations, floor)
+
+    def spans_width(mask):
+        bins = np.histogram(u[mask], bins=np.linspace(0, 1, 6))[0]
+        return np.all(bins > 0)
+
+    if not spans_width(relevant & (abs(inset) < max(2, 0.009 * depth))):
+        return None
+    interior = relevant & (inset > 0.013 * depth) & (inset < 0.14 * depth)
+
+    def fit(mask):
+        return np.polyfit(u[mask], y[mask], 2, w=np.sqrt(abs(delta[mask, 0])))
+
+    candidates = []
+    for i in np.flatnonzero(interior):
+        matched = (
+            interior
+            & (np.sign(delta[:, 0]) == np.sign(delta[i, 0]))
+            & (abs(inset - inset[i]) < max(2, 0.011 * depth))
+        )
+        if not spans_width(matched) or abs(delta[matched, 0]).sum() < 0.32 * width:
+            continue
+        residual = abs(y - np.polyval(fit(matched), u))
+        matched &= residual < max(2.2, 0.009 * depth)
+        if matched.sum() >= 6 and spans_width(matched):
+            candidates.append((abs(delta[matched, 0]).sum(), fit(matched)))
+    if not candidates:
+        return None
+    strength, model = max(candidates, key=lambda pair: pair[0])
+    for other_strength, other in candidates:
+        if (
+            other_strength >= 0.8 * strength
+            and max(abs(np.polyval(other - model, [0.15, 0.5, 0.85]))) > 0.015 * depth
+        ):
+            return None
+    return model
+
+
+def _paired_piping(rim, rear, depth, edges, poly):
+    """Follow a directional fabric step to two turned corners inside the silhouette."""
+    vector = rim[-1] - rim[0]
+    width = np.linalg.norm(vector)
+    if min(width, depth) < 25 or not len(edges.lines):
+        return None
+    along = vector / width
+    inward = along[[1, 0]] * [-1, 1]
+    if (rear.mean(axis=0) - rim.mean(axis=0)) @ inward < 0:
+        inward = -inward
+    axes = np.column_stack((along, inward))
+    outline = (poly - rim[0]) @ axes
+    stations = np.arange(round(outline[:, 0].min()), round(outline[:, 0].max()) + 1)
+    indices = np.clip(
+        np.rint(outline[:, 0]).astype(int) - stations[0], 0, len(stations) - 1
+    )
+    floor = np.full(len(stations), np.inf)
+    np.minimum.at(floor, indices, outline[:, 1])
+    observed = np.isfinite(floor)
+    floor = np.interp(stations, stations[observed], floor[observed])
+    floor = cv2.medianBlur(floor[None].astype(np.float32), 5)[0]
+    segments = (edges.lines * edges.size - rim[0]) @ axes
+    model = _paired_rail_model(segments, floor, stations, width, depth)
+    if model is None:
+        return None
+
+    center = np.polyval(model, stations / width)
+    mid = (stations > 0.2 * width) & (stations < 0.8 * width)
+    inset = np.median((center - floor)[mid])
+    if inset < 4:
+        return None
+    levels = np.arange(
+        int(floor.min() - 8), int(np.quantile(floor, 0.92) + 0.17 * depth)
+    )
+    if len(levels) < 12:
+        return None
+    grid = rim[0] + stations[None, :, None] * along + levels[:, None, None] * inward
+    x, y = np.float32(grid).transpose(2, 0, 1)
+    strip = cv2.remap(edges.luma, x, y, cv2.INTER_LINEAR)
+    smooth = cv2.GaussianBlur(strip, (0, 0), 2, sigmaY=0.7)
+    gap = max(1, round(0.005 * depth))
+    gradient = np.roll(smooth, -gap, axis=0) - np.roll(smooth, gap, axis=0)
+    columns = np.arange(len(stations))
+    rows = np.clip(np.rint(center - levels[0]).astype(int), 0, len(levels) - 1)
+    polarity = np.sign(np.median(gradient[rows[mid], columns[mid]]))
+    gradient *= polarity
+    middle = (stations > 0.13 * width) & (stations < 0.87 * width)
+    expected = np.where(middle, center, np.maximum(center, floor + inset))
+    distance = abs(levels[:, None] - expected)
+    inside = levels[:, None] - floor
+    near = (
+        (distance < max(3, 0.65 * inset))
+        & (0.30 * inset < inside)
+        & (inside < 2.4 * inset)
+    )
+    reward = np.where(near, np.clip(gradient, -6, 14) - 0.24 * distance, -18)
+
+    # Adjacent columns share a pixel neighbor. This keeps an isolated second
+    # highlight from pulling the trace across the intervening fabric.
+    moves = np.arange(-1, 2)
+    predecessors = np.clip(np.arange(len(levels))[:, None] + moves, 0, len(levels) - 1)
+    best = reward[:, 0]
+    parents = []
+    for column in reward.T[1:]:
+        cost = best[predecessors] - 2.1 * abs(moves)
+        choice = cost.argmax(axis=1)
+        parents.append(predecessors[np.arange(len(levels)), choice])
+        best = column + cost[np.arange(len(levels)), choice]
+    path = [best.argmax()]
+    for parent in reversed(parents):
+        path.append(parent[path[-1]])
+    rows = np.array(path[::-1])
+    profile = cv2.GaussianBlur(levels[rows][None].astype(np.float32), (0, 0), 2)[0]
+    meets_turn = (
+        (profile - center > 0.5 * inset)
+        & (gradient[rows, columns] > 4)
+        & near[rows, columns]
+    )
+    ends = []
+    for order, direction in (
+        (columns[stations < 0.16 * width][::-1], 1),
+        (columns[stations > 0.84 * width], -1),
+    ):
+        if len(order) < 4:
+            return None
+        runs = np.flatnonzero(np.convolve(meets_turn[order], np.ones(4), "valid") == 4)
+        if not len(runs):
+            return None
+        end = order[runs[0] + 1]
+        # A slowly varying shadow also changes sign at a bend. A sewn turn
+        # has contrast at the narrower scale, on the camera pixels at that end.
+        xs = np.clip(
+            end + direction * np.arange(-2 * gap, 7 * gap), 0, len(columns) - 1
+        )
+        ys = rows[xs]
+
+        def contrast(shift):
+            hi = np.minimum(ys + shift, len(levels) - 1)
+            lo = np.maximum(ys - shift, 0)
+            return polarity * (smooth[hi, xs] - smooth[lo, xs])
+
+        broad_gap = max(gap + 1, round(2.5 * gap))
+        narrow = contrast(gap)
+        sharp = narrow - (gap / broad_gap) * contrast(broad_gap)
+        if np.median(sharp) < max(1.2, 0.10 * np.median(narrow)):
+            return None
+        ends.append(end)
+    # The two elbows alone cannot validate the middle. Compare each short
+    # stretch of the actual tape to its flanks, so a missing edge or a different
+    # strong occluding edge cannot bridge a gap in the piping.
+    edge_signal = gradient[rows, columns][ends[0] : ends[1] + 1]
+    window = max(4, round(0.06 * width))
+    if len(edge_signal) < 3 * window:
+        return None
+    windows = np.lib.stride_tricks.sliding_window_view(edge_signal, window)
+    strength = np.median(windows, axis=1)
+    if np.min(strength) < 4:
+        return None
+    flanks = (strength[: -2 * window] + strength[2 * window :]) / 2
+    middle_signal = strength[window:-window]
+    if np.any(middle_signal < 0.45 * flanks) or np.any(middle_signal > 2.0 * flanks):
+        return None
+    points = (
+        rim[0] + np.column_stack((stations, profile))[ends[0] : ends[1] + 1] @ axes.T
+    )
+    length = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
+    return np.column_stack(
+        [np.interp(np.linspace(0, length[-1], len(rear)), length, c) for c in points.T]
     )
 
 
@@ -400,6 +567,8 @@ def _outline_rails(poly, rail, edges, layered=False, paired=False, material=Fals
     piping = None if paired or layered or material else _front_piping(rim, rear, depth, edges)
     if piping is None and ("A" in paths or layered):
         piping = _sewn_edge(rim, rear, depth, edges, layered or material, paired, poly)
+    if paired and "A" in paths and piping is None:
+        piping = _paired_piping(rim, rear, depth, edges, poly)
     if layered and piping is None:
         return {}
     if piping is not None:
