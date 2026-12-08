@@ -79,7 +79,8 @@ def square_crown(rgb, detections, crown, height):
         - 10 * abs(tilts.ravel())
         - 9 * abs(bows.ravel())
     )
-    if wall[wallrow] < 10 or seam[best] < 6:
+    min_wall = 8.0 if seam[best] >= 28 else 10
+    if wall[wallrow] < min_wall or seam[best] < 6:
         return None
     # A transverse seam divides the front from fabric on the arm top.
     # The silhouette against the wall behind the sofa cannot serve as C1.
