@@ -191,7 +191,13 @@ def abstain_occluded_front_a3(rgb, result):
     """Remove an existing A3 when both crown flanks meet a bounded interruption at its station."""
     if result.get("view") not in ("front", "front_standard") or result.get(
         "reviewGuide"
-    ) not in ("square-front", "rolled-front"):
+    ) not in (
+        "square-front",
+        "square-front-flush",
+        "sloped-front-sb",
+        "sloped-front-hb",
+        "rolled-front",
+    ):
         return False
     lines = result.get("lines") or []
     matches = [(i, line) for i, line in enumerate(lines) if line.get("label") == "A3"]
