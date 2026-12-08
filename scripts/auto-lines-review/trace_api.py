@@ -241,7 +241,7 @@ def create_app(model):
                                     fit_evidence["frontArmReviewStatus"] = "unavailable"
                         result["originalTemplate"] = result["activeTemplate"]
                         result["reviewGuide"] = fit[0] if fit else None
-                        result["reviewFitVersion"] = 94
+                        result["reviewFitVersion"] = 97
                         result.update(fit_evidence)
                         result["lines"] = fit[1] if fit else []
                         attach_front_a3_crown(rgb, result)

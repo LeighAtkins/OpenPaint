@@ -1,4 +1,5 @@
 """Locate the boxed cushion depth along the two photographed width rails."""
+from box_projective_corners import projective_corners
 import cv2
 import numpy as np
 
@@ -34,6 +35,10 @@ def guide_depth(rear, front, rgb=None):
     corners = np.float32([a[0], a[-1], b[-1], b[0]])
     if not cv2.isContourConvex(corners):
         return None
+    if rgb is not None:
+        observed = projective_corners(rgb, a, b)
+        if observed is not None and cv2.isContourConvex(observed):
+            corners = observed
     square = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
     transform = cv2.getPerspectiveTransform(square, corners)
     stations = np.float32([[[GUIDE_FRACTION, 0], [GUIDE_FRACTION, 1]]])

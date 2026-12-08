@@ -3,7 +3,7 @@ import { guideUrl, showStage, tracePrediction } from './modules/ui/auto-lines-tr
 import type { TraceEvent } from './modules/ui/auto-lines-trace';
 import type { LocalPredictResponse, MatchedTemplate } from './modules/ui/local-line-predict';
 
-const reviewFitVersion = 94;
+const reviewFitVersion = 97;
 type Pt = [number, number];
 interface Line {
   label: string;
