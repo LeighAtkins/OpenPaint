@@ -187,7 +187,13 @@ def attach_front_a3_crown(rgb, result):
     """Update the single straight named front A3 upper y after vector merging, before SVG generation."""
     if result.get("view") not in ("front", "front_standard"):
         return
-    if result.get("reviewGuide") not in ("square-front", "rolled-front"):
+    if result.get("reviewGuide") not in (
+        "square-front",
+        "square-front-flush",
+        "sloped-front-sb",
+        "sloped-front-hb",
+        "rolled-front",
+    ):
         return
     lines = result.get("lines") or []
     matches = [
