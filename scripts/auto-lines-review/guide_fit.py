@@ -31,6 +31,7 @@ from attached_arm import attached_pair, attached_width
 from roll_outline import roll_outline
 from rear_height_lip import validate_dependent_height
 from rear_slice import rear_slice
+from rear_hem_junction import snap_straight_hem
 from rear_width_contact import outside_rear_width
 from rear_return_conflict import observe_return_conflict
 from front_apron import apron_paths
@@ -1505,7 +1506,10 @@ def finalize_rear_width(rgb, fit, fit_evidence=None):
     lower = by_label.get("L2")
     conflict = observe_return_conflict(rgb, lower, by_label.get("L1"))
     if not conflict:
-        return fit
+        snapped = snap_straight_hem(rgb, lower)
+        if snapped is lower:
+            return fit
+        return guide, [snapped if line is lower else line for line in routes], missing
     if fit_evidence is not None:
         fit_evidence["unresolvedRearWidth"] = dict(conflict, rejectedLine=lower)
     return guide, [line for line in routes if line["label"] != "L2"], list(dict.fromkeys([*missing, "L2"]))
