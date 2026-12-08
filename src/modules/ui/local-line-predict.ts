@@ -1,3 +1,4 @@
+import { tracePrediction, editorTrace } from './auto-lines-trace';
 /**
  * SofaPaint ML Auto Lines UI (v4: Group -> SVG Template Match -> Snap + Per-Cushion Splitter)
  *
@@ -47,6 +48,41 @@ export interface LocalPredictResponse {
   armShapeLabel?: string | null;
   availableArmShapes?: ArmShapeOption[];
   activeTemplate?: string | null;
+  reviewGuide?: string | null;
+  reviewFitVersion?: number;
+  vectorFaceEvidence?: {
+    redraw: string;
+    candidates: number;
+    applied: string[];
+    panel?: [number, number][] | null;
+    panelLabels?: string[];
+    extraPanels?: [number, number][][];
+  };
+  originalTemplate?: string | null;
+  unresolvedLabels?: string[];
+  unresolvedA3?: { reason: string };
+  unresolvedRearWidth?: {
+    reason: string;
+    rejectedLine: { label: string; x1: number; y1: number; x2: number; y2: number; curvePoints?: [number, number][] };
+    sides: { side: 'left' | 'right'; namedTip: [number, number]; observedInboardSeam: [number, number][]; returnClothWitnesses: [number, number][] }[];
+  };
+  rolledC2Station?: string;
+  rolledC2Proposal?: {
+    status: 'unresolved';
+    reason?: string;
+    route: [number, number][];
+    oppositeRoute: [number, number][];
+    observedCord?: [number, number][];
+    originalRoute?: [number, number][];
+    foot: [number, number];
+    outerTurn: [number, number];
+  };
+  squareC2Proposal?: {
+    route: [number, number][];
+    armOutline: [number, number][];
+    reason: string;
+  };
+  unresolvedCapCandidate?: { label: string; geometryRole?: string; curvePoints?: [number, number][]; x1?: number; y1?: number; x2?: number; y2?: number };
   matchedTemplates?: MatchedTemplate[];
   cushionInstances?: CushionInstance[];
   activeCushionIndex?: number | 'all' | null;
@@ -57,6 +93,8 @@ export interface LocalPredictResponse {
 }
 
 export interface AutoLinesOptions {
+  vectorProposal?: { redraw: string; svg: string };
+  fitReviewGuide?: boolean;
   viewOverride?: string;
   flipArm?: boolean;
   templateId?: string;
@@ -93,24 +131,32 @@ export async function runLocalAutoLines(
     throw new Error('Could not capture the current canvas image.');
   }
 
-  const resp = await fetch('/api/local-predict-lines', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      imageDataUrl,
-      viewOverride: options.viewOverride || 'auto',
-      flipArm: Boolean(options.flipArm),
-      templateId: options.templateId || '',
-      cushionIndex: options.cushionIndex ?? null,
-      armShape: options.armShape || '',
-    }),
-  });
+  const sourceView = app.projectManager?.currentViewId;
+  const background = canvas.backgroundImage;
+  let data: LocalPredictResponse;
+  if (import.meta.env.VITE_REVIEW_TRACE === 'true') {
+    data = await tracePrediction(imageDataUrl, options, editorTrace());
+  } else {
+    const resp = await fetch('/api/local-predict-lines', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageDataUrl,
+        viewOverride: options.viewOverride || 'auto',
+        flipArm: Boolean(options.flipArm),
+        templateId: options.templateId || '',
+        cushionIndex: options.cushionIndex ?? null,
+        armShape: options.armShape || '',
+      }),
+    });
 
-  const data = (await resp.json().catch(() => ({}))) as LocalPredictResponse;
-  if (!resp.ok || !data.success || !data.svg) {
-    throw new Error(data.error || `Auto Lines prediction failed (HTTP ${resp.status})`);
+    data = (await resp.json().catch(() => ({}))) as LocalPredictResponse;
+    if (!resp.ok || !data.success || !data.svg) {
+      throw new Error(data.error || `Auto Lines prediction failed (HTTP ${resp.status})`);
+    }
   }
-
+  if (sourceView !== app.projectManager?.currentViewId || background !== canvas.backgroundImage)
+    throw Error('The photo changed during prediction.');
   const viewId = app?.projectManager?.currentViewId || win.currentImageLabel || 'front';
   const om = await ensureOverlayManager(app);
 
@@ -213,6 +259,15 @@ export function initLocalLinePredictUI(): void {
   popover.style.cssText =
     'display:none;position:fixed;z-index:9999;min-width:255px;max-width:320px;background:#ffffff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,0.16);padding:10px;font-size:12px;color:#0f172a;';
 
+  if (import.meta.env.VITE_REVIEW_TRACE === 'true') {
+    const examples = document.createElement('a');
+    examples.href = '/auto-lines-examples.html';
+    examples.textContent = 'Examples';
+    examples.className = 'tbtn';
+    examples.target = '_blank';
+    examples.rel = 'noopener';
+    wrap.append(examples);
+  }
   wrap.appendChild(button);
   wrap.appendChild(matchBtn);
   host.prepend(wrap);

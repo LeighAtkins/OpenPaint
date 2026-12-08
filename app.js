@@ -2244,7 +2244,11 @@ function buildSofaLinesHeaders(extra = {}) {
   return headers;
 }
 
-if (isVercelDeployment) {
+const autoLinesPreview = process.env.VERCEL_ENV === 'preview' &&
+  process.env.VERCEL_GIT_COMMIT_REF === 'preview/auto-lines-modal' &&
+  Boolean(process.env.SOFA_LINES_API_KEY?.trim()) &&
+  process.env.SOFA_LINES_URL?.startsWith('https://');
+if (isVercelDeployment && !autoLinesPreview) {
   app.use('/api/local-predict-lines', (_req, res) =>
     res.status(503).json({ success: false, error: 'Auto Lines is available in the local app.' })
   );

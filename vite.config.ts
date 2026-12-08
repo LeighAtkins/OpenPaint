@@ -99,6 +99,7 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 900,
       rollupOptions: {
         input: {
+          examples: path.resolve(__dirname, 'auto-lines-examples.html'),
           paint: path.resolve(__dirname, 'index.html'),
           search: path.resolve(__dirname, 'search.html'),
         },

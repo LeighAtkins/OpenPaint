@@ -1,6 +1,6 @@
 {
   "installCommand": "bun install --frozen-lockfile",
-  "buildCommand": "VITE_DISABLE_AUTO_LINES=true bun run build:vercel",
+  "buildCommand": "if [ \"$VERCEL_ENV:$VERCEL_GIT_COMMIT_REF\" = \"preview:preview/auto-lines-modal\" ]; then VITE_REVIEW_TRACE=true VITE_DISABLE_AUTO_LINES=false bun run build:vercel; else VITE_DISABLE_AUTO_LINES=true bun run build:vercel; fi",
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/search/:path*", "destination": "/search.html" },
@@ -20,6 +20,7 @@
     { "source": "/pets/:path*", "destination": "/api/[...all]" }
   ],
   "functions": {
+    "api/auto-lines-trace.ts": { "maxDuration": 150 },
     "api/[...all].js": {
       "includeFiles": "{server/**,app.js,index.html,shared.html,shared.js,css/**,src/**,public/assets/**,public/css/**,public/favicon.ico,public/measurement-guides/manifest.json}",
       "maxDuration": 60
