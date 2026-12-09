@@ -510,6 +510,7 @@ export class ArrowManager {
     if (startBtn) {
       startBtn.classList.toggle('active', startActive && !startMixed);
       startBtn.classList.toggle('mixed', startMixed);
+      startBtn.setAttribute('aria-pressed', startMixed ? 'mixed' : String(Boolean(startActive)));
       startBtn.style.backgroundColor =
         startActive && !startMixed ? '#e0e7ff' : startMixed ? '#f3e8ff' : '';
       startBtn.style.opacity = startMixed ? '0.6' : '';
@@ -519,6 +520,7 @@ export class ArrowManager {
     if (endBtn) {
       endBtn.classList.toggle('active', endActive && !endMixed);
       endBtn.classList.toggle('mixed', endMixed);
+      endBtn.setAttribute('aria-pressed', endMixed ? 'mixed' : String(Boolean(endActive)));
       endBtn.style.backgroundColor = endActive && !endMixed ? '#e0e7ff' : endMixed ? '#f3e8ff' : '';
       endBtn.style.opacity = endMixed ? '0.6' : '';
     }
