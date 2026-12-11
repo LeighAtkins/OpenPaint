@@ -69,4 +69,55 @@ describe('exportMosSvg curves', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('preserves custom straight-line stroke colors across export and reload', () => {
+    const element = {
+      id: 'mos0_mA1cm',
+      opId: 'mos0_mA1cm',
+      kind: 'measureLine',
+      roleToken: 'A1',
+      endpoints: [{ point: { x: 100, y: 200 } }, { point: { x: 800, y: 200 } }],
+      style: { strokeColor: '#38bdf8', strokeWidth: 2.5 },
+    };
+    const overlay = {
+      id: 'o',
+      viewId: 'front',
+      overlayIndex: 0,
+      svgText: '',
+      elements: new Map([['e', element]]),
+    };
+    const rect = { left: 0, top: 0, width: 1000, height: 1000 };
+    const saved = exportMosSvg(overlay as any, rect);
+    expect(saved).not.toMatch(/\.mos-line\s*\{[^}]*stroke\s*:/);
+    expect(saved).toContain('stroke="#38bdf8"');
+
+    class Primitive {
+      set(options: object) {
+        Object.assign(this, options);
+      }
+      on() {}
+    }
+    vi.stubGlobal('fabric', { Line: Primitive, Triangle: Primitive, Group: Primitive });
+    try {
+      const restored = importMosSvg(sanitizeAndPrefixSvg(saved, 1), 1, 'front', rect, { add() {} });
+      const line = [...restored.elements.values()].find(item => item.kind === 'measureLine');
+      expect(line?.style?.strokeColor).toBe('#38bdf8');
+
+      // Also verify legacy saved SVGs that included `.mos-line { stroke: #DF6868 }`
+      // still restore the element's explicit stroke attribute instead of reverting to red.
+      const legacySaved = saved.replace(
+        '.mos-line { fill: none; }',
+        '.mos-line { stroke: #DF6868; fill: none; }'
+      );
+      const legacyRestored = importMosSvg(sanitizeAndPrefixSvg(legacySaved, 2), 2, 'front', rect, {
+        add() {},
+      });
+      const legacyLine = [...legacyRestored.elements.values()].find(
+        item => item.kind === 'measureLine'
+      );
+      expect(legacyLine?.style?.strokeColor).toBe('#38bdf8');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

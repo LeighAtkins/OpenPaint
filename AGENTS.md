@@ -118,7 +118,7 @@ Related storage maps: `customLabelPositions`, `calculatedLabelOffsets`, `customL
 
 - **Drawing System**: Freehand, straight lines, Bezier curves, arrows, shapes, text
 - **Image Management**: Multiple images with folder organization and tagging
-- **Measurements**: Line measurements with customizable labels and drag-to-reposition
+- **Measurements**: Line measurements with customizable labels, drag-to-reposition, and customer PDF guides — see [`docs/MEASUREMENT_GUIDE_STANDARDS.md`](docs/MEASUREMENT_GUIDE_STANDARDS.md) for 3D upholstery seam placement, Modular MT cross-checks, and PDF legibility rules
 - **Project Persistence**: Save/load as ZIP; share via URL; PDF export (planned)
 - **Canvas Operations**: Zoom, pan, viewport management per image
 - **Capture Frame Resize System**: Proportional frame sizing that grows back on window resize, with stable `baseWidth/baseWindowWidth` ratio — see [`docs/CAPTURE_FRAME_RESIZE_SYSTEM.md`](docs/CAPTURE_FRAME_RESIZE_SYSTEM.md) for full documentation

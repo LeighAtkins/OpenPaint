@@ -3313,24 +3313,16 @@ export class App {
           </svg>
         `
               : `
-          <svg width="38" height="18" viewBox="0 0 38 18" aria-hidden="true">
-            <line x1="7" y1="9" x2="31" y2="9" stroke="${strokeColor}" stroke-width="2.4" stroke-linecap="round" ${dash}></line>
-            ${
-              startArrow
-                ? '<path d="M9 5 L4 9 L9 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>'
-                : ''
-            }
-            ${
-              endArrow
-                ? '<path d="M29 5 L34 9 L29 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>'
-                : ''
-            }
+          <svg width="28" height="18" viewBox="0 0 28 18" aria-hidden="true">
+            <line x1="2" y1="9" x2="26" y2="9" stroke="${strokeColor}" stroke-width="2.4" stroke-linecap="round" ${dash}></line>
           </svg>
         `;
+        const widthPx = brushSizeSelect ? parseBrushWidth(brushSizeSelect.value) : 2;
         button.setAttribute(
           'title',
-          `Line width ${brushSizeSelect ? parseBrushWidth(brushSizeSelect.value) : 2}px, arrow ${getLockedArrowSize()}px`
+          `Line style · width ${widthPx}px, arrow ${getLockedArrowSize()}px (click for pattern, width & tags)`
         );
+        button.setAttribute('aria-label', `Line style, width ${widthPx}px`);
       };
 
       const syncLineStyleToolMode = () => {
@@ -3400,11 +3392,13 @@ export class App {
         setZipperPaletteActive(isZipper);
 
         const button = document.getElementById('lineStylePopoverBtn');
+        button?.classList.toggle('has-inline-arrows', !isHighlighter && !isZipper);
         if (isHighlighter || isZipper) {
           button?.setAttribute(
             'title',
             isZipper ? 'Zipper width and appearance' : 'Highlighter brush width and appearance'
           );
+          button?.setAttribute('aria-label', isZipper ? 'Zipper style' : 'Highlighter style');
           updateLineStyleToggleSummary();
         } else {
           updateLineStyleToggleSummary();

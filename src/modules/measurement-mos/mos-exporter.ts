@@ -26,9 +26,10 @@ export function exportMosSvg(overlay: MeasurementOverlay, imageRect: ImageRect):
 
   lines.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${MOS_RANGE} ${MOS_RANGE}">`);
 
-  // Style block for default MOS stroke
+  // Style block for default MOS fill/font; individual elements carry their own stroke attribute
+  // so class specificity never overrides per-line colors in browsers or re-imports.
   lines.push('  <style>');
-  lines.push('    .mos-line { stroke: #DF6868; fill: none; }');
+  lines.push('    .mos-line { fill: none; }');
   lines.push('    .mos-label { fill: #DF6868; font-family: Arial, sans-serif; }');
   lines.push('  </style>');
 
