@@ -230,6 +230,7 @@ async function exportPdf(
     quality?: 'high' | 'medium' | 'low';
     renderer?: 'modern' | 'classic';
     quantities?: Record<string, number>;
+    includeMeasurementNotes?: boolean;
     download?: boolean;
     force?: boolean;
   } = {}

@@ -1653,6 +1653,26 @@ async function deliverExportPdf(blob, fallbackName) {
   await writePdfToTarget(blob, target?.filename || fallbackName, target?.handle);
 }
 
+export function resolvePdfMeasurementNote(
+  measurementNotes: Record<string, unknown> | null | undefined,
+  scopeKey: string,
+  viewId: string,
+  strokeLabel: string
+): string {
+  if (!measurementNotes || typeof measurementNotes !== 'object' || !strokeLabel) return '';
+  const candidates = [`${scopeKey}|${strokeLabel}`, `${viewId}|${strokeLabel}`];
+  for (const key of candidates) {
+    const raw = measurementNotes[key];
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 160);
+    }
+  }
+  return '';
+}
+
 /**
  * Run the normal PDF export without the dialog prompts and return the file.
  * quantities: { viewId: number } fills each page's QTY box.
@@ -1663,10 +1683,16 @@ export function exportPdfForAgent(
     quality?: 'high' | 'medium' | 'low';
     renderer?: 'modern' | 'classic';
     quantities?: Record<string, number | string>;
+    includeMeasurementNotes?: boolean;
   } = {}
 ): Promise<{ blob: Blob; filename: string }> {
   return new Promise((resolve, reject) => {
-    pendingAgentExport = { quantities: options.quantities || {}, resolve, reject };
+    pendingAgentExport = {
+      quantities: options.quantities || {},
+      includeMeasurementNotes: options.includeMeasurementNotes === true,
+      resolve,
+      reject,
+    };
     (async () => {
       // One export at a time; an idle leftover dialog would shadow the new one's ids.
       const leftover = document.getElementById('generatePdfBtn') as HTMLButtonElement | null;
@@ -1699,6 +1725,12 @@ export function exportPdfForAgent(
       };
       set('pdfQuality', options.quality || 'high');
       set('pdfRendererMode', options.renderer || 'modern');
+      const notesCheckbox = document.getElementById(
+        'includeMeasurementNotes'
+      ) as HTMLInputElement | null;
+      if (notesCheckbox) {
+        notesCheckbox.checked = options.includeMeasurementNotes === true;
+      }
       button.click();
     })().catch(error => {
       pendingAgentExport = null;
@@ -2318,6 +2350,18 @@ export function initPdfExport() {
       'display:flex;align-items:flex-start;gap:10px;padding:12px 14px;margin-bottom:16px;border:1px solid #E7EAEE;border-radius:12px;background:#F6F7F9;cursor:pointer';
     worksheetToggle.innerHTML = `<input type="checkbox" id="includeCushionWorksheet" style="margin-top:3px;accent-color:#0B0D10"><span>Add cushions table page<br><small style="color:#667085">T, L, box and wedge diagrams from the measurement guide gallery (CC-BK-T/L/W, CC-ST-BE) with Seat / Back, Type 1 / Type 2 and quantity fields. Uses the modern renderer.</small></span>`;
     document.getElementById('includeMeasurements')?.parentElement?.after(worksheetToggle);
+    const hasMeasurementNotes = Object.values(metadata.measurementNotes || {}).some(
+      val => typeof val === 'string' && val.trim().length > 0
+    );
+    let includeMeasurementNotesInput: HTMLInputElement | null = null;
+    if (hasMeasurementNotes) {
+      const notesToggle = document.createElement('label');
+      notesToggle.style.cssText =
+        'display:flex;align-items:flex-start;gap:10px;padding:12px 14px;margin-bottom:16px;border:1px solid #E7EAEE;border-radius:12px;background:#F6F7F9;cursor:pointer';
+      notesToggle.innerHTML = `<input type="checkbox" id="includeMeasurementNotes" style="margin-top:3px;accent-color:#0B0D10"><span>Include per-line measurement notes<br><small style="color:#667085">Prints saved per-measurement notes below each row in the PDF table (modern renderer).</small></span>`;
+      worksheetToggle.before(notesToggle);
+      includeMeasurementNotesInput = notesToggle.querySelector('input');
+    }
     const worksheetInput = worksheetToggle.querySelector('input')!;
     const syncRenderer = () => {
       const renderer = document.getElementById('pdfRendererMode') as HTMLSelectElement;
@@ -2342,6 +2386,9 @@ export function initPdfExport() {
         (document.getElementById('includeRepeatedComparisons') as HTMLInputElement | null)
           ?.checked === true;
       const includeCushionWorksheet = worksheetInput.checked;
+      const includeMeasurementNotes =
+        includeMeasurementNotesInput?.checked === true ||
+        pendingAgentExport?.includeMeasurementNotes === true;
       const rendererMode =
         includeCushionWorksheet || floorChecks.enabled.checked
           ? 'modern'
@@ -2399,7 +2446,8 @@ export function initPdfExport() {
             cushionQuantityViews,
             customerNotes,
             includeCushionWorksheet,
-            floorChecks.enabled.checked ? await floorChecks.reportGroup() : null
+            floorChecks.enabled.checked ? await floorChecks.reportGroup() : null,
+            includeMeasurementNotes
           );
         } else {
           await generatePDFWithPDFLib(
@@ -2468,7 +2516,8 @@ export function initPdfExport() {
     cushionQuantityViews = {},
     customerNotes = {},
     includeCushionWorksheet = false,
-    floorCheckGroup = null
+    floorCheckGroup = null,
+    includeMeasurementNotes = false
   ) {
     const progressBar = document.getElementById('pdfProgressBar');
     const progressText = document.getElementById('pdfProgressText');
@@ -2524,10 +2573,19 @@ export function initPdfExport() {
         ).sort((a, b) => a.localeCompare(b));
         return baseStrokes.map(strokeLabel => {
           const m = baseMeasurements[strokeLabel] || {};
+          const note = includeMeasurementNotes
+            ? resolvePdfMeasurementNote(
+                metadata.measurementNotes,
+                target.scopeKey,
+                target.viewId,
+                strokeLabel
+              )
+            : '';
           return {
             label: strokeLabel,
             value: formatExportMeasurement(m, currentUnit),
             fieldName: `m_${sanitizePdfFieldPart(target.viewId, 'view')}_${sanitizePdfFieldPart(strokeLabel, 'measurement')}`,
+            ...(note ? { note } : {}),
           };
         });
       }
@@ -2535,10 +2593,19 @@ export function initPdfExport() {
       return strokes.map(strokeLabel => {
         const m = measurements[strokeLabel] || {};
         const value = formatExportMeasurement(m, currentUnit);
+        const note = includeMeasurementNotes
+          ? resolvePdfMeasurementNote(
+              metadata.measurementNotes,
+              target.scopeKey,
+              target.viewId,
+              strokeLabel
+            )
+          : '';
         return {
           label: strokeLabel,
           value,
           fieldName: `m_${sanitizePdfFieldPart(target.viewId, 'view')}_${sanitizePdfFieldPart(strokeLabel, 'measurement')}`,
+          ...(note ? { note } : {}),
         };
       });
     };
