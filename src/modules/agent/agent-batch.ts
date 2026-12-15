@@ -2,7 +2,7 @@ import { PathUtils } from '../utils/PathUtils';
 import { readProjectLines, type NormPoint } from './agent-geometry';
 import { checkHealth, type ViewChecks } from './agent-health';
 
-interface Edit {
+export interface Edit {
   viewId: string;
   label: string;
   action: 'add' | 'update';

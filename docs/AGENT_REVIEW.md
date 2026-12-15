@@ -72,3 +72,9 @@ Pass `result.draft` into the next batch or isolated renderer. Each target may ap
 - Geometry, colour and offset updates require a single standard MOS overlay. Manual strokes support notes only. Provide `tabId` for a frame-specific note, which takes precedence over a view note on export.
 - Findings include the view and affected labels. A blank view ID means the whole project has no readable measurements. Gaps are normalized distances between explicitly requested endpoints. Overlap means identical anchor arrays in either direction. Bounds refer to the photo, not a cropped PDF frame.
 - Findings are review prompts. Hidden measurements may be intentional. Check the actual PDF for label collisions, clipping and instruction accuracy. No findings cannot establish that the physical seams are correct.
+
+## Review a proposed batch with the user
+
+In the editor, call `const reviewed = await agent.reviewChanges(source, edits, checks)` with the same arguments as `editDraft`. Let the user choose edits in the dialog. Each checkbox covers one measurement and all its proposed changes. Selecting a row shows the original and proposal, even when unchecked. Both close-ups centre on the proposed endpoint so a move remains visible.
+
+Cancel or Escape returns `null`. Stop there on cancellation. Otherwise inspect `reviewed.issues`, recalculated for only the selected changes, and render `reviewed.draft` separately. Nothing is saved or loaded into the live editor. The comparison isolates one measurement on the embedded photo. It approximates tag placement and hand-drawn paths, and excludes other lines and capture-frame cropping.

@@ -7,6 +7,7 @@
  * Nothing here saves to the cloud. Saving stays with the user (Cloud Save).
  * Run `window.sofapaint.agent.help()` for the usage text.
  */
+import { reviewChanges } from './visual-review';
 import { editDraft } from './agent-batch';
 import { checkHealth } from './agent-health';
 import { reviewEnglishArm, uniqueProject } from './agent-review';
@@ -39,6 +40,7 @@ to the photo: {x: 0..1, y: 0..1} from the top-left. Values are inches.
   openProject(idOrName)            -> requires a unique match or project ID
   createDraft()                    -> detached snapshot including available photos
   checkHealth(draft, checks?)       -> issues with viewId, labels and code
+  reviewChanges(draft, edits, checks?) -> opens visual comparison. Await selected batch or null on cancel.
   editDraft(draft, edits, checks?)  -> {draft, changes, issues}, never saves or edits the input
     edit: {viewId,label,action:'add'|'update',points?,color?,tagOffset?,note?,tabId?}
     points: two normalized endpoints or three or more smooth curve anchors
@@ -501,6 +503,7 @@ export function initSofapaintAgent(): void {
     createDraft: () => snapshot(true),
     checkHealth,
     editDraft,
+    reviewChanges,
     reviewEnglishArm: async (
       roles: Parameters<typeof reviewEnglishArm>[1],
       options?: Parameters<typeof reviewEnglishArm>[2]
