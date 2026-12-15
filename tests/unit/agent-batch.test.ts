@@ -12,6 +12,11 @@ const points = [
 const add = { action: 'add' as const, viewId: 'seat', label: 'T6', points };
 const update = { ...add, action: 'update' as const };
 describe('batch review', () => {
+  it('flags a deleted frame even when its label remains on the view', () => {
+    const { draft } = editDraft(base, [{ ...add, tabId: 'one', note: 'Follow piping' }]);
+    draft.views.seat.tabs.tabs = [];
+    expect(checkHealth(draft)).toEqual([{ code: 'orphan-note', viewId: 'seat', labels: ['T6'] }]);
+  });
   it('flags empty snapshots and protects strokes without a readable background', () => {
     const project = {
       views: { seat: { metadata: { vectorStrokesByImage: { seat: { T6: { type: 'line' } } } } } },

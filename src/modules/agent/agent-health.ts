@@ -58,8 +58,11 @@ export function checkHealth(project: Record<string, any>, checks: ViewChecks[] =
   for (const key of Object.keys(project.metadata?.measurementNotes ?? {})) {
     const [scope, label] = key.split('|');
     if (!label) continue;
-    const viewId = scope.split('::tab:')[0];
-    if (!views.find(v => v.viewId === viewId)?.lines.some(l => l.label === label))
+    const [viewId, tabId] = scope.split('::tab:');
+    const missingFrame =
+      tabId !== undefined &&
+      !project.views?.[viewId]?.tabs?.tabs?.some((tab: { id: string }) => tab.id === tabId);
+    if (missingFrame || !views.find(v => v.viewId === viewId)?.lines.some(l => l.label === label))
       issues.push({ viewId, labels: [label], code: 'orphan-note' });
   }
   for (const { viewId, required = [], joins = [] } of checks) {
