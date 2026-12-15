@@ -7,6 +7,9 @@
  * Nothing here saves to the cloud. Saving stays with the user (Cloud Save).
  * Run `window.sofapaint.agent.help()` for the usage text.
  */
+import { editDraft } from './agent-batch';
+import { checkHealth } from './agent-health';
+import { reviewEnglishArm, uniqueProject } from './agent-review';
 import { cloudSaveService } from '../../services/cloud/cloudSaveService';
 import { loadCloudProjectForImport } from '../ui/cloud-ui';
 import { composeCard, drawPanel, type CardLine, type CardPanel, type CardSpec } from './agent-card';
@@ -33,7 +36,15 @@ const HELP = `SofaPaint agent API (window.sofapaint.agent). All points are norma
 to the photo: {x: 0..1, y: 0..1} from the top-left. Values are inches.
 
   listProjects(search?)            -> [{id, name, updated_at}] from My Projects
-  openProject(idOrName)            -> loads the newest matching cloud project
+  openProject(idOrName)            -> requires a unique match or project ID
+  createDraft()                    -> detached snapshot including available photos
+  checkHealth(draft, checks?)       -> issues with viewId, labels and code
+  editDraft(draft, edits, checks?)  -> {draft, changes, issues}, never saves or edits the input
+    edit: {viewId,label,action:'add'|'update',points?,color?,tagOffset?,note?,tabId?}
+    points: two normalized endpoints or three or more smooth curve anchors
+    checks: [{viewId,required?,joins?:[{a,endA:'from'|'to',b,endB:'from'|'to'}]}]
+  reviewEnglishArm({front, upperSide, lowerSide, back}, {align?: true, notes?: {...}})
+                                   -> detached draft, changes and warnings. Never saves.
   listViews()                      -> [{viewId, title, labels}]
   getMeasurements(viewId?)         -> [{viewId, label, from, to, points, inch, cm, source,
                                        visible, valueConflict?}]
@@ -48,7 +59,7 @@ to the photo: {x: 0..1, y: 0..1} from the top-left. Values are inches.
                                    -> {alignment, marks:[{color, from, to, matches}], newMarks, preview}: coloured
                                       strokes drawn on a screenshot of this view's photo
   checkExport()                    -> {hiddenWithValues, valueConflicts} to fix before a PDF
-  exportPdf({unit:'cm', quantities:{viewId: n}, download?, force?})
+  exportPdf({unit:'cm'|'inch', includeMeasurementNotes?, quantities:{viewId: n}, download?, force?})
                                    -> {filename, size, url} from SofaPaint's own PDF export
   nomsSnapshotScript()             -> JS to run on a NOMS measurements page; returns the form
   compareWithNoms(snapshot, {viewId: rowId}?)
@@ -70,10 +81,10 @@ Nothing is saved to the cloud by this API; use Cloud Save to keep changes.`;
 type AnyObj = Record<string, any>;
 const app = (): AnyObj => (window as AnyObj).app || {};
 
-async function snapshot(): Promise<AnyObj> {
+async function snapshot(embedImages = false): Promise<AnyObj> {
   const pm = app().projectManager;
   if (!pm?.getProjectData) throw new Error('SofaPaint is not ready yet');
-  return pm.getProjectData({ embedImages: false });
+  return pm.getProjectData({ embedImages });
 }
 
 async function views(): Promise<AgentView[]> {
@@ -91,11 +102,8 @@ async function listProjects(search?: string) {
 async function openProject(idOrName: string) {
   let id = (idOrName || '').trim();
   if (!UUID.test(id)) {
-    const matches = await listProjects(id);
-    const exact = matches.filter(p => p.name.toLowerCase() === id.toLowerCase());
-    const pick = (exact.length ? exact : matches)[0];
-    if (!pick) throw new Error(`No cloud project matches "${idOrName}"`);
-    id = pick.id;
+    if (!id) throw new Error('Provide a project name or ID');
+    id = uniqueProject(id, await listProjects(id));
   }
   const ok = await loadCloudProjectForImport(id);
   if (!ok) throw new Error(`Could not load cloud project ${id}`);
@@ -490,6 +498,13 @@ export function initSofapaintAgent(): void {
   w.sofapaint = w.sofapaint || {};
   w.sofapaint.agent = {
     help: () => HELP,
+    createDraft: () => snapshot(true),
+    checkHealth,
+    editDraft,
+    reviewEnglishArm: async (
+      roles: Parameters<typeof reviewEnglishArm>[1],
+      options?: Parameters<typeof reviewEnglishArm>[2]
+    ) => reviewEnglishArm(await snapshot(true), roles, options),
     listProjects,
     openProject,
     listViews,
