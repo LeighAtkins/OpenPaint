@@ -1,3 +1,5 @@
+import { cloudSaveService } from '../../services/cloud/cloudSaveService';
+import type { SheetOptions } from './review-sheets';
 import { editDraft, type Edit } from './agent-batch';
 import { readProjectLines, type AgentLine } from './agent-geometry';
 import type { ViewChecks } from './agent-health';
@@ -5,7 +7,7 @@ import { PathUtils } from '../utils/PathUtils';
 import '../../styles/visual-review.css';
 
 type Snapshot = Record<string, any>;
-type Result = ReturnType<typeof editDraft>;
+type Result = ReturnType<typeof editDraft> & { cloudCopy?: { id: string; name: string } };
 
 function describeEdit(edit: Edit) {
   return [
@@ -89,12 +91,18 @@ function comparison(project: Snapshot, edit: Edit, line: AgentLine | undefined, 
 export async function reviewChanges(
   source: Snapshot,
   edits: Edit[],
-  checks: ViewChecks[] = []
+  checks: ViewChecks[] = [],
+  sheetOptions: SheetOptions = {}
 ): Promise<Result | null> {
   if (!edits.length) throw new Error('Provide at least one change');
   if (document.querySelector('dialog.visual-review')) throw new Error('A review is already open');
   // Freeze the proposal for the duration of the human review.
-  const [original, batch, rules] = structuredClone([source, edits, checks] as const);
+  const [original, batch, rules, settings] = structuredClone([
+    source,
+    edits,
+    checks,
+    sheetOptions,
+  ] as const);
   const proposal = editDraft(original, batch, rules);
   const versions = [original, proposal.draft].map(project => ({
     project,
@@ -104,20 +112,72 @@ export async function reviewChanges(
   const dialog = document.createElement('dialog');
   dialog.className = 'visual-review';
   dialog.setAttribute('aria-label', 'Review measurement changes');
-  dialog.innerHTML = `<header><h2>Review changes</h2><button type="button" data-cancel>Cancel</button></header>
+  dialog.innerHTML = `<header><h2>Review changes</h2><button type="button" data-mode aria-pressed="false">Full sheets</button><button type="button" data-cancel>Cancel</button></header>
   <div class="vr-body"><nav aria-label="Proposed edits"></nav><main>
-  <div class="vr-tools"><h2></h2><select aria-label="Compare detail">
+  <div data-sheets hidden></div><div data-detail><div class="vr-tools"><h2></h2><select aria-label="Compare detail">
   <option value="all">Full photo</option><option value="from">Start point · 3×</option>
   <option value="to">End point · 3×</option></select></div><div class="vr-pair"></div>
   <small>Selected measurement only. Tag positions are approximate. Check the final PDF for layout.</small>
-  </main></div><footer><output aria-live="polite"></output><button type="button" data-keep>Keep selected in draft</button></footer>`;
+  </div></main></div>
+  <div data-copy hidden><label>New project name <input maxlength="150" type="text"></label>
+  <button type="button" data-save>Save new project</button><span role="alert"></span></div>
+  <footer><output aria-live="polite"></output><button type="button" data-name>Save cloud copy…</button><button type="button" data-keep>Keep selected in draft</button></footer>`;
   const nav = dialog.querySelector('nav')!;
   const buttons: HTMLButtonElement[] = [];
   const keep = dialog.querySelector<HTMLButtonElement>('[data-keep]')!;
+  const nameButton = dialog.querySelector<HTMLButtonElement>('[data-name]')!;
+  const form = dialog.querySelector<HTMLElement>('[data-copy]')!;
+  const input = form.querySelector('input')!;
+  const save = form.querySelector('button')!;
+  const message = form.querySelector('span')!;
+  const mode = dialog.querySelector<HTMLButtonElement>('[data-mode]')!;
+  const sheets = dialog.querySelector<HTMLElement>('[data-sheets]')!;
+  const detail = dialog.querySelector<HTMLElement>('[data-detail]')!;
+  const chosen = () =>
+    editDraft(
+      original,
+      batch.filter((_, i) => selected[i]),
+      rules
+    );
+  let preview: AbortController | undefined;
+  function updateSheets() {
+    preview?.abort();
+    if (sheets.hidden) {
+      sheets.replaceChildren();
+      return;
+    }
+    const controller = (preview = new AbortController());
+    sheets.textContent = 'Preparing sheets…';
+    import('./review-sheets')
+      .then(({ showSheets }) => {
+        if (!controller.signal.aborted)
+          return showSheets(sheets, [original, chosen().draft], settings, controller.signal);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) sheets.textContent = 'Could not load sheet renderer.';
+      });
+  }
+  mode.onclick = () => {
+    sheets.hidden = !sheets.hidden;
+    detail.hidden = !sheets.hidden;
+    mode.setAttribute('aria-pressed', String(!sheets.hidden));
+    mode.textContent = sheets.hidden ? 'Full sheets' : 'Single measurement';
+    updateSheets();
+  };
+  nameButton.onclick = () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) {
+      input.value ||= (original.projectName || original.name || 'Project') + ' — Reviewed';
+      input.focus();
+      input.select();
+    }
+  };
   function count() {
     const n = selected.filter(Boolean).length;
     dialog.querySelector('output')!.textContent = n + ' of ' + batch.length + ' selected';
-    keep.disabled = !n;
+    keep.disabled = nameButton.disabled = save.disabled = !n;
+    message.textContent = '';
+    updateSheets();
   }
   const zoom = dialog.querySelector('select')!;
   let active = 0;
@@ -168,7 +228,10 @@ export async function reviewChanges(
     const detail = document.createElement('small');
     detail.textContent = describeEdit(edit);
     button.append(detail);
-    button.onclick = () => focusEdit(i);
+    button.onclick = () => {
+      if (!sheets.hidden) mode.click();
+      focusEdit(i);
+    };
     buttons.push(button);
     row.append(box, button);
     nav.append(row);
@@ -178,18 +241,44 @@ export async function reviewChanges(
   return new Promise((resolve, reject) => {
     dialog.querySelector<HTMLButtonElement>('[data-cancel]')!.onclick = () => dialog.close();
     keep.onclick = () => dialog.close('keep');
+    let saved: Result | undefined;
+    let saving = false;
+    dialog.oncancel = event => {
+      if (saving) event.preventDefault();
+    };
+    save.onclick = async () => {
+      if (saving) return;
+      saving = true;
+      message.textContent = 'Saving and verifying copy…';
+      const controls = dialog.querySelectorAll<
+        HTMLInputElement | HTMLButtonElement | HTMLSelectElement
+      >('button,input,select');
+      controls.forEach(el => (el.disabled = true));
+      try {
+        const result = chosen();
+        const copy = await cloudSaveService.saveCopy(input.value, result.draft);
+        if (!copy.success) throw copy.error;
+        saved = { ...result, cloudCopy: { id: copy.data.id, name: copy.data.name } };
+        dialog.close('saved');
+        (window as any).showStatusMessage?.(
+          'Verified cloud copy saved in My Projects. The original is still open.',
+          'success'
+        );
+      } catch (error) {
+        message.textContent =
+          error instanceof Error
+            ? error.message
+            : 'Could not verify the copy. Check My Projects before retrying.';
+        controls.forEach(el => (el.disabled = false));
+      } finally {
+        saving = false;
+      }
+    };
     dialog.onclose = () => {
+      preview?.abort();
       dialog.remove();
       try {
-        resolve(
-          dialog.returnValue === 'keep'
-            ? editDraft(
-                original,
-                batch.filter((_, i) => selected[i]),
-                rules
-              )
-            : null
-        );
+        resolve(saved ?? (dialog.returnValue === 'keep' ? chosen() : null));
       } catch (error) {
         reject(error instanceof Error ? error : new Error(String(error)));
       }

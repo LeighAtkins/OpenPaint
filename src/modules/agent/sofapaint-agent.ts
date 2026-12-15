@@ -4,7 +4,7 @@
  * normalised photo coordinates with its inch/cm value, add or correct lines,
  * and render clean question cards (only the lines being asked about).
  *
- * Nothing here saves to the cloud. Saving stays with the user (Cloud Save).
+ * Only an explicit user action in reviewChanges can save a new cloud copy.
  * Run `window.sofapaint.agent.help()` for the usage text.
  */
 import { reviewChanges } from './visual-review';
@@ -40,7 +40,7 @@ to the photo: {x: 0..1, y: 0..1} from the top-left. Values are inches.
   openProject(idOrName)            -> requires a unique match or project ID
   createDraft()                    -> detached snapshot including available photos
   checkHealth(draft, checks?)       -> issues with viewId, labels and code
-  reviewChanges(draft, edits, checks?) -> opens visual comparison. Await selected batch or null on cancel.
+  reviewChanges(draft, edits, checks?, {unit?, quantities?, includeMeasurementNotes?}?) -> opens visual comparison. Await selected batch or null on cancel.
   editDraft(draft, edits, checks?)  -> {draft, changes, issues}, never saves or edits the input
     edit: {viewId,label,action:'add'|'update',points?,color?,tagOffset?,note?,tabId?}
     points: two normalized endpoints or three or more smooth curve anchors
@@ -78,7 +78,7 @@ Card spec:
   omitted. color: red | green | amber | blue | ink | any CSS colour.
   unknown: true labels the line "X  ?" (a measurement we are asking for).
 
-Nothing is saved to the cloud by this API; use Cloud Save to keep changes.`;
+Review can save a separate cloud copy on explicit user action. Other edits remain local.`;
 
 type AnyObj = Record<string, any>;
 const app = (): AnyObj => (window as AnyObj).app || {};

@@ -175,3 +175,71 @@ dialog.visual-review {
 .visual-review .vr-layer[style*='scale(3)'] b {
   transform: translate(-50%, -50%) scale(0.333);
 }
+.visual-review [hidden] {
+  display: none !important;
+}
+.visual-review [data-sheets] canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  box-shadow: 0 2px 10px #16283815;
+}
+.visual-review [data-mode],
+.visual-review [data-name] {
+  border: 1px solid #bbcacb;
+}
+.visual-review [data-mode] {
+  margin-left: auto;
+}
+.visual-review [data-copy] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  background: #eff8f4;
+}
+.visual-review [data-copy] label {
+  flex: 1;
+}
+.visual-review [data-copy] input {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #aabfba;
+  border-radius: 5px;
+  background: white;
+  color: inherit;
+}
+.visual-review [data-save] {
+  background: #116657;
+  color: white;
+}
+.visual-review [data-save]:hover {
+  background: #084c41;
+}
+.visual-review footer {
+  flex-wrap: wrap;
+}
+.visual-review footer output {
+  margin-right: auto;
+}
+.visual-review [data-copy] span:not(:empty) {
+  width: 100%;
+}
+.visual-review button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.visual-review .vr-expanded .vr-pair {
+  grid-template-columns: minmax(0, 1fr);
+}
+.visual-review [data-sheets] .vr-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f4f7f9;
+}
+.visual-review [data-enlarge] {
+  border: 1px solid #bbcacc;
+}
