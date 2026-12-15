@@ -103,7 +103,8 @@ export function canvasToPhoto(bg: AnyObj, x: number, y: number): NormPoint | nul
   return { x: (rx / sx + w / 2) / w, y: (ry / sy + h / 2) / h };
 }
 
-const OVERLAY_SHAPE = /<(line|polyline)\b[^>]*\bid="(?:mos\d+_)?m([A-Za-z0-9]+?)cm"[^>]*?\/?>/g;
+const OVERLAY_SHAPE =
+  /<(line|polyline|path)\b[^>]*\bid="(?:mos\d+_)*m([A-Za-z0-9]+?)cm"[^>]*?\/?>/g;
 
 /** Labelled lines in a MOS overlay SVG (ids like mos12_mA1cm), normalised. */
 export function overlayLines(svgText: string): Array<{ label: string; points: NormPoint[] }> {
@@ -121,7 +122,9 @@ export function overlayLines(svgText: string): Array<{ label: string; points: No
         { x: attr('x2'), y: attr('y2') },
       ];
     } else {
-      const raw = /\bpoints="([^"]*)"/.exec(tag)?.[1] || '';
+      // Smooth MOS paths retain the real seam anchors separately from Bezier controls.
+      const attribute = m[1] === 'path' ? 'data-curve-anchors' : 'points';
+      const raw = new RegExp(`\\s${attribute}="([^"]*)"`).exec(tag)?.[1] || '';
       pts = raw
         .trim()
         .split(/\s+/)

@@ -201,3 +201,7 @@ When replacing images (e.g., background removal), always:
 3. Fetch background removal URLs as blobs before processing (avoids CORS/HTTP2 errors)
 
 Use `window.onBackgroundRemoved` handler for the replacement flow.
+
+### Reviewing a project without changing the original
+
+Use [the agent review workflow](docs/AGENT_REVIEW.md) and `window.sofapaint.agent.help()` in the editor. Prefer project IDs. Review a detached draft and render it in an isolated browser. The normal editor export always targets the live project.
