@@ -1050,15 +1050,18 @@ function getStyleProp(el: Element, prop: string): string | null {
     const match = new RegExp(`${prop}\\s*:\\s*([^;]+)`).exec(style);
     if (match) return match[1].trim();
   }
-  // 2. CSS class declarations from the <style> block (built in importMosSvg).
-  // Measurement guides encode stroke color here, not inline.
+  // 2. Explicit presentation attribute on the element (e.g. stroke="#38bdf8").
+  // Checked before class rules so saved per-line stroke attributes beat legacy
+  // fallback class defaults like `.mos-line { stroke: #DF6868 }`.
+  const attribute = el.getAttribute(prop);
+  if (attribute) return attribute;
+  // 3. CSS class declarations from the <style> block (built in importMosSvg).
+  // Measurement guides encode stroke color here when not set on the element.
   const classAttr = el.getAttribute('class') || '';
   for (const cls of classAttr.split(/\s+/).filter(Boolean)) {
     const declarations = classStyleMap.get(cls);
     if (declarations && declarations[prop]) return declarations[prop];
   }
-  const attribute = el.getAttribute(prop);
-  if (attribute) return attribute;
   return el.parentElement ? getStyleProp(el.parentElement, prop) : null;
 }
 

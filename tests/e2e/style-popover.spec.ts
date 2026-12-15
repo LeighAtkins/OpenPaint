@@ -1,9 +1,7 @@
 import { test, expect, resizeViewport, uploadTestImage, selectTool, drawLine } from './fixtures';
 
 test.describe('Style popover cleanup', () => {
-  test('switches toolbar palettes with Style closed', async ({
-    appPage: page,
-  }) => {
+  test('switches toolbar palettes with Style closed', async ({ appPage: page }) => {
     const styleBtn = page.locator('#lineStylePopoverBtn');
     const panel = page.locator('#lineStylePopoverPanel');
     const palette = page.locator('#tbLeft [data-palette-toggle]');
@@ -54,19 +52,21 @@ test.describe('Style popover cleanup', () => {
     await expect(panel).not.toHaveClass(/open/);
     await expect(styleBtn).toBeFocused();
 
+    // Start/End arrowheads toggle directly on the toolbar without opening Style popover
+    for (const arrowId of ['arrowStartBtn', 'arrowEndBtn']) {
+      const arrowButton = page.locator(`#${arrowId}`);
+      await expect(arrowButton).toBeVisible();
+      const wasActive = await arrowButton.evaluate(button => button.classList.contains('active'));
+      await arrowButton.click();
+      await expect(panel).not.toHaveClass(/open/);
+      if (wasActive) await expect(arrowButton).not.toHaveClass(/\bactive\b/);
+      else await expect(arrowButton).toHaveClass(/\bactive\b/);
+    }
+
     // Open via click and inspect default state (no selection)
     await styleBtn.click();
     await expect(panel).toHaveClass(/open/);
     await expect(scopeNote).toContainText('New lines');
-
-    for (const arrowId of ['arrowStartBtn', 'arrowEndBtn']) {
-      const arrowButton = panel.locator(`#${arrowId}`);
-      await expect(arrowButton).toBeVisible();
-      const wasActive = await arrowButton.evaluate(button => button.classList.contains('active'));
-      await arrowButton.click();
-      if (wasActive) await expect(arrowButton).not.toHaveClass(/\bactive\b/);
-      else await expect(arrowButton).toHaveClass(/\bactive\b/);
-    }
 
     // Unrelated Checks & links must not live inside the visual Style popup,
     // and must remain accessible in the Inspector.
@@ -148,7 +148,7 @@ test.describe('Style popover cleanup', () => {
     expect(narrowBox!.x).toBeGreaterThanOrEqual(4);
     expect(narrowBox!.x + narrowBox!.width).toBeLessThanOrEqual(390 - 4);
     expect(narrowBox!.y + narrowBox!.height).toBeLessThanOrEqual(844);
-    await expect(panel.locator('#arrowStartBtn')).toBeVisible();
-    await expect(panel.locator('#arrowEndBtn')).toBeVisible();
+    await expect(page.locator('#arrowStartBtn')).toBeVisible();
+    await expect(page.locator('#arrowEndBtn')).toBeVisible();
   });
 });

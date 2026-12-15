@@ -334,7 +334,7 @@ test.describe('Unified workstation controls', () => {
   });
 
   test('Style scrolls within a short viewport', async ({ appPage: page }) => {
-    await resizeViewport(page, 1453, 634);
+    await resizeViewport(page, 1453, 480);
     if (!(await page.locator('#elementsBody').isVisible())) {
       await page.locator('#toggleStrokePanel').click();
     }

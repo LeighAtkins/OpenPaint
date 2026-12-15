@@ -116,25 +116,19 @@ function mountStrokeControls() {
     body.prepend(previewWrap);
   }
 
-  // Place Start/End arrowhead toggles directly alongside Line width for fast access.
+  // Keep Start/End arrowhead toggles directly on the toolbar flanking the Style
+  // button as one unified pill (`[ ← | ━━ 2 | → ]`) so arrows toggle in one click
+  // without opening the popover.
   const arrows = document.getElementById('lineStyleQuickArrowButtons');
-  const strokeRow = document.getElementById('lineStyleStrokeRow');
-  if (arrows && strokeRow) {
-    const arrowGroup = document.createElement('div');
-    arrowGroup.className = 'workspace-inline-arrows';
-    const label = document.createElement('span');
-    label.className = 'workspace-line-width';
-    label.textContent = 'Ends';
-    arrowGroup.append(label, arrows);
-    strokeRow.appendChild(arrowGroup);
-  } else if (arrows) {
-    const row = document.createElement('div');
-    row.className = 'workspace-line-options';
-    const label = document.createElement('span');
-    label.className = 'workspace-line-width';
-    label.textContent = 'Arrowheads';
-    row.append(label, arrows);
-    body.prepend(row);
+  const styleBtn = document.getElementById('lineStylePopoverBtn');
+  const styleWrap = document.getElementById('lineStylePopoverWrap');
+  if (arrows && styleBtn && styleWrap && !styleWrap.querySelector('.workspace-style-pill')) {
+    const pill = document.createElement('div');
+    pill.className = 'workspace-style-pill';
+    pill.setAttribute('role', 'group');
+    pill.setAttribute('aria-label', 'Line ends and style');
+    styleBtn.replaceWith(pill);
+    pill.append(arrows, styleBtn);
   }
 
   // Group Tag, Label & Connector controls into a separated progressive-disclosure
@@ -189,11 +183,31 @@ function mountStrokeControls() {
   }
 
   document.querySelectorAll<HTMLElement>('.elements-quick-style-field').forEach((field, index) => {
+    if (field.querySelector('.workspace-mini-label')) return;
     const label = document.createElement('span');
     label.className = 'workspace-mini-label';
     label.textContent = ['Line', 'Arrow', 'Tag'][index] || '';
     field.prepend(label);
   });
+
+  // Pair the search input and Checks & links trigger on one compact row so the
+  // Elements panel stays light and gives more vertical room to measurements.
+  const elementsControls = document.getElementById('elementsControls');
+  const searchField = elementsControls?.querySelector<HTMLElement>('.elements-search-field');
+  const relationsLauncher = elementsControls?.querySelector<HTMLElement>(
+    '.elements-relations-launcher'
+  );
+  if (
+    elementsControls &&
+    searchField &&
+    relationsLauncher &&
+    !elementsControls.querySelector('.workspace-elements-filter-row')
+  ) {
+    const filterRow = document.createElement('div');
+    filterRow.className = 'workspace-elements-filter-row';
+    searchField.replaceWith(filterRow);
+    filterRow.append(searchField, relationsLauncher);
+  }
 }
 
 function bindCompactPanels() {
