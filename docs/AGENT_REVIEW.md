@@ -40,3 +40,35 @@ Use a new output path. The renderer launches a fresh browser context and prints 
 ```
 
 Inspect every exported page for clipping, duplicate fields, units and legibility. Retain the original cloud revision until the customer-facing copy is approved.
+
+## Batch edits for any furniture type
+
+Use the browser API on a project snapshot. The example assumes an existing T5 and a new T6. Replace the sample coordinates with verified seam anchors from the actual photo.
+
+```ts
+const agent = window.sofapaint.agent;
+const source = await agent.createDraft();
+const checks = [{
+  viewId: 'seat',
+  required: ['T5', 'T6'],
+  joins: [{ a: 'T5', endA: 'to', b: 'T6', endB: 'from' }],
+}];
+const before = agent.checkHealth(source, checks);
+const corner = { x: 0.6, y: 0.3 };
+const result = agent.editDraft(source, [
+  { action: 'update', viewId: 'seat', label: 'T5',
+    points: [{ x: 0.4, y: 0.2 }, corner] },
+  { action: 'add', viewId: 'seat', label: 'T6',
+    points: [corner, { x: 0.65, y: 0.5 }, { x: 0.8, y: 0.6 }],
+    color: '#1D4ED8', tagOffset: { x: 0.03, y: -0.05 },
+    note: 'Follow the curved piping around the arm cutout.' },
+], checks);
+console.log(before, result.changes, result.issues);
+```
+
+Pass `result.draft` into the next batch or isolated renderer. Each target may appear once per call. An invalid edit throws and leaves the input intact. To reject changes, omit those edits and reapply the remaining batch to the source. Never log the full snapshot, which contains customer photos.
+
+- Use uppercase labels and normalized photo coordinates. Two points give a straight line. More points give a smooth curve. Tag offsets are signed fractions of photo width and height.
+- Geometry, colour and offset updates require a single standard MOS overlay. Manual strokes support notes only. Provide `tabId` for a frame-specific note, which takes precedence over a view note on export.
+- Findings include the view and affected labels. A blank view ID means the whole project has no readable measurements. Gaps are normalized distances between explicitly requested endpoints. Overlap means identical anchor arrays in either direction. Bounds refer to the photo, not a cropped PDF frame.
+- Findings are review prompts. Hidden measurements may be intentional. Check the actual PDF for label collisions, clipping and instruction accuracy. No findings cannot establish that the physical seams are correct.

@@ -147,8 +147,12 @@ interface LineValue {
 }
 
 function readValue(m: AnyObj): { inch: number | null; cm: number | null } {
-  const inch = Number.isFinite(Number(m.inch)) ? Number(m.inch) : null;
-  const cm = Number.isFinite(Number(m.cm)) ? Number(m.cm) : inch !== null ? inch * 2.54 : null;
+  const numeric = (v: unknown) =>
+    (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(Number(v))
+      ? Number(v)
+      : null;
+  const inch = numeric(m.inch);
+  const cm = numeric(m.cm) ?? (inch !== null ? inch * 2.54 : null);
   return { inch: inch ?? (cm !== null ? cm / 2.54 : null), cm };
 }
 
