@@ -3,7 +3,7 @@ import { guideUrl, showStage, tracePrediction } from './modules/ui/auto-lines-tr
 import type { TraceEvent } from './modules/ui/auto-lines-trace';
 import type { LocalPredictResponse, MatchedTemplate } from './modules/ui/local-line-predict';
 
-const reviewFitVersion = 97;
+const reviewFitVersion = 98;
 type Pt = [number, number];
 interface Line {
   label: string;
@@ -34,7 +34,10 @@ interface Work {
 }
 const references: Record<string, [string, string]> = {
   'visible-face': ['Visible panel spans', '/auto-lines-examples/visible-face.svg'],
-  'square-front': ['Square-arm front', '/auto-lines-examples/square-front.svg'],
+  'square-front': ['Square-arm front (extended panel)', '/auto-lines-examples/square-front.svg'],
+  'square-front-flush': ['Square-arm front', '/auto-lines-examples/square-front-flush.svg'],
+  'sloped-front-sb': ['Sloped-arm front, short back', '/cw-svgs/CS3B-SLA-SB/front.svg'],
+  'sloped-front-hb': ['Sloped-arm front, high back', '/cw-svgs/CS3B-SLA-HB/front.svg'],
   'rolled-front': ['Rolled-arm front', '/auto-lines-examples/rolled-front.svg'],
   'rolled-side': ['Rolled arm, high back (side)', '/cw-svgs/CS1L-RA-HB/side.svg'],
   'short-back-side': ['Square arm, short back (side)', '/cw-svgs/CS1L-SA-SB/side.svg'],
@@ -49,7 +52,7 @@ const references: Record<string, [string, string]> = {
   bolster: ['CC-BOL · bolster', '/cw-svgs/CC-BOL/cushion.svg'],
 };
 const examples = [
-  ['sage-track', 'Track-arm sofa', 'front_standard', '/auto-lines-examples/square-front.svg'],
+  ['sage-track', 'Track-arm sofa', 'front_standard', '/auto-lines-examples/square-front-flush.svg'],
   ['oat-roll', 'Rolled-arm loveseat', 'front_standard', '/auto-lines-examples/rolled-front.svg'],
   ['rust-side', 'Armchair side', 'side', '/auto-lines-examples/square-side.svg'],
   ['indigo-back', 'Sofa back', 'back', '/auto-lines-examples/square-back.svg'],
@@ -887,8 +890,15 @@ run.onclick = async () => {
       backrestConflict: data.unresolvedA3?.reason,
       rearWidthInspection: rearWidthInspection(data),
       lowerCapBoundary,
-      rolledCapInspection: unresolvedC2 && data.reviewGuide !== 'square-front' ? capInspection(data.rolledC2Proposal) : undefined,
-      squareCapInspection: unresolvedC2 && data.reviewGuide === 'square-front' ? squareInspection(data.squareC2Proposal) : undefined,
+      rolledCapInspection:
+        unresolvedC2 && data.reviewGuide === 'rolled-front'
+          ? capInspection(data.rolledC2Proposal)
+          : undefined,
+      squareCapInspection:
+        unresolvedC2 &&
+        (data.reviewGuide === 'square-front' || data.reviewGuide === 'square-front-flush')
+          ? squareInspection(data.squareC2Proposal)
+          : undefined,
       registeredFace: data.vectorFaceEvidence?.panel?.length
         ? {
             labels: data.vectorFaceEvidence.panelLabels ?? data.vectorFaceEvidence.applied,

@@ -165,8 +165,14 @@ def assess_square_c2(rgb, route_px, cap_width_px):
     best = np.argmax(joint)
     strength, shift, remote = _check_remote_hems(rgb, end, width, inward)
     local = bool(min(wall[best], hem[best]) >= 6)
+    strong_local = bool(
+        min(wall[best], hem[best]) >= 24
+        and below[best] < 4
+        and outside[best] < 4
+    )
+    min_remote = 5.5 if strong_local else 7.0
     lateral = bool(
-        remote["strength"] >= max(7.0, 0.20 * strength)
+        remote["strength"] >= max(min_remote, 0.20 * strength)
         and abs(remote["offset"]) <= max(3.0, 0.09 * width)
     )
     continued_wall = bool(wall[best] >= 8 and below[best] >= 8 and hem[best] < 5)

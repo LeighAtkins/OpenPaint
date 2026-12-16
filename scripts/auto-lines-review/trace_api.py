@@ -178,7 +178,7 @@ def create_app(model):
                                 if {"F3","G1","G2"} <= {l["label"] for l in routes}:
                                     baseline=(guide,routes,missing)
                             applied=[line["label"] for line in fit[1] if line.get("geometrySource","").startswith("Baidu")] if fit else []
-                            if applied and fit[0] in ("square-front","rolled-front"):
+                            if applied and fit[0] in ("square-front", "square-front-flush", "sloped-front-sb", "sloped-front-hb", "rolled-front"):
                                 events.put(dict(stage="Photo-registered front measurements",detail=", ".join(applied),
                                     image=overlay([line for line in fit[1] if line["label"] in applied])))
                             curved=corroborate_curved_side(vectors,fit,np.array(rgb.shape[1::-1]),detections)
@@ -208,7 +208,7 @@ def create_app(model):
                                 candidates=len(vectors["faces"]),applied=applied,
                                 panel=panel, panelLabels=back_labels or applied, extraPanels=backrest_face[1:] if back_labels else [])
                         # The final matched guide and all earlier tape fits take precedence.
-                        if (fit and fit[0] == "square-front" and result.get("view") == "front_standard"
+                        if (fit and fit[0] in ("square-front", "square-front-flush") and result.get("view") == "front_standard"
                                 and not any(line["label"] == "C2" for line in fit[1])):
                             owners = fit_evidence.get("frontArmOwnership")
                             cap_parts = detections
@@ -222,7 +222,7 @@ def create_app(model):
                                 fit = (fit[0], [*fit[1], cap], [label for label in fit[2] if label != "C2"])
                                 fit_evidence["squareC2EndSupport"] = "supported"
                         if (result.get("view") == "front_standard"
-                                and (not fit or (fit[0] in ("rolled-front", "square-front")
+                                and (not fit or (fit[0] in ("rolled-front", "square-front", "square-front-flush")
                                      and not any(line["label"] == "C2" for line in fit[1])))):
                             predictor = getattr(getattr(model, "cushion_v5", None), "sam", None)
                             if predictor is not None:
@@ -232,8 +232,9 @@ def create_app(model):
                                     fit, arm_evidence = review_rolled_front(
                                         working, stock, fit, GUIDES["rolled-front"][1].split(), original=rgb)
                                     fit_evidence.update(arm_evidence)
+                                    square_labels = GUIDES[fit[0]][1].split() if (fit and fit[0] in ("square-front", "square-front-flush")) else GUIDES["square-front-flush"][1].split()
                                     fit, square_evidence = review_prompted_square_front(
-                                        working, stock, fit, GUIDES["square-front"][1].split(), original=rgb)
+                                        working, stock, fit, square_labels, original=rgb)
                                     fit_evidence.update(square_evidence)
                                 except Exception:
                                     import logging
@@ -241,13 +242,13 @@ def create_app(model):
                                     fit_evidence["frontArmReviewStatus"] = "unavailable"
                         result["originalTemplate"] = result["activeTemplate"]
                         result["reviewGuide"] = fit[0] if fit else None
-                        result["reviewFitVersion"] = 97
+                        result["reviewFitVersion"] = 98
                         result.update(fit_evidence)
                         result["lines"] = fit[1] if fit else []
                         attach_front_a3_crown(rgb, result)
                         result["unresolvedLabels"] = fit[2] if fit else []
                         if not fit and "squareC2EndSupport" in fit_evidence:
-                            result["unresolvedLabels"] = GUIDES["square-front"][1].split()
+                            result["unresolvedLabels"] = GUIDES["square-front-flush"][1].split()
                         elif not fit and fit_evidence.get("frontArmFamilyDecision") == "paired-roll-noses":
                             result["unresolvedLabels"] = GUIDES["rolled-front"][1].split()
                         if abstain_occluded_front_a3(rgb, result):

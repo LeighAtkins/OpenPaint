@@ -124,12 +124,15 @@ def review_prompted_square_front(working, observation, fit, labels, original=Non
     from square_cap_owner import arm_mask, verify_owner
     from square_crown_weave import estimate as estimate_crown
 
-    if fit and (fit[0] != "square-front" or any(line["label"] == "C2" for line in fit[1])):
+    if fit and (
+        fit[0] not in ("square-front", "square-front-flush")
+        or any(line["label"] == "C2" for line in fit[1])
+    ):
         return fit, {}
     family = select_square_front(working, observation)
     if family is None:
         return fit, {}
-    guide, lines, missing = fit or ("square-front", [], labels)
+    guide, lines, missing = fit or ("square-front-flush", [], labels)
     evidence = {"squarePromptFamily": family.get("evidence", {})}
     check = square_prompt_tape(working, observation, family)
     evidence["squarePromptContact"] = {"candidateLocated": check["accepted"], "reason": check["reason"]}

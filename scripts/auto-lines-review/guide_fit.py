@@ -56,6 +56,9 @@ from rounded_t_cushion import rounded_t_paths
 
 GUIDES = {
     "square-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 D"),
+    "square-front-flush": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C4 D"),
+    "sloped-front-sb": ("front_standard", "A1 A2 A3 A4 B1 B2 C1 C2 C3 C4 D E1 F1"),
+    "sloped-front-hb": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 D E1 E2"),
     "rolled-front": ("front_standard", "A1 A2 A3 B1 B2 C1 C2 C3 C4 C5 D E1"),
     "rolled-side": ("side", "F1 F2 F3 F4 G1 G2 G3 H1 H2 H3"),
     "sloped-side": ("side", "F2 G1 G2 G3 G4 H1 H2 H3 H4"),
@@ -65,6 +68,9 @@ GUIDES = {
     "bolster": ("cushion", "A B C D"),
     "rounded-t": ("cushion", "A B C D E F"),
 }
+SQUARE_FRONT_GUIDES = ("square-front", "square-front-flush")
+SLOPED_FRONT_GUIDES = ("sloped-front-sb", "sloped-front-hb")
+ALL_FRONT_GUIDES = (*SQUARE_FRONT_GUIDES, *SLOPED_FRONT_GUIDES, "rolled-front")
 
 
 def endpoints(line):
@@ -1808,6 +1814,7 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                 if (blocked_square_hem(rgb, cap_route_px, crown_width_px)
                         or blocked_square_apron(rgb, cap_route_px, crown_width_px, detections)):
                     kept.pop("C2")
+        sloped_guide = None
         if guide == "square-front" and "B1" in kept and "B2" in kept:
             # A rising crest and the sloped guide's lower depth section can share
             # a front endpoint. Make naming decisions after dependent tape fits.
@@ -1815,10 +1822,22 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
             deck, crest = (np.asarray(kept[key].get("curvePoints") or endpoints(kept[key])) * size
                            for key in ("B1", "B2"))
             if ambiguous_square_b2(rgb, deck, crest, detections):
-                # Both sloped variants name the front height C3. Their width names
-                # differ with back style, which this shoulder alone cannot establish.
-                for key in ("B2", "C1", "C2"):
-                    kept.pop(key, None)
+                # Route rising/sloped arms to the matching sloped-arm front guide
+                # (short-back vs high-back) using the photographed backrest crown.
+                a3_line = kept.get("A3")
+                if a3_line is not None:
+                    a3_top = min(a3_line["y1"], a3_line["y2"])
+                    a3_bot = max(a3_line["y1"], a3_line["y2"])
+                    b2_top = float(crest[:, 1].min()) / size[1]
+                    back_above_arm = (b2_top - a3_top) / max(1e-4, a3_bot - a3_top)
+                    if back_above_arm <= 0.18:
+                        sloped_guide = "sloped-front-sb"
+                    elif back_above_arm >= 0.25:
+                        sloped_guide = "sloped-front-hb"
+                if sloped_guide is None:
+                    # Back style cannot be established cleanly; withhold ambiguous arm labels.
+                    for key in ("B2", "C1", "C2"):
+                        kept.pop(key, None)
         if guide == "square-front" and "C2" in kept:
             width_line = kept.get("C1") or crown
             status = "insufficient"
@@ -1852,9 +1871,8 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
         frame_rail = withhold_frame_joint(rgb, kept)
         if frame_rail and fit_evidence is not None:
             fit_evidence["exposedFrontFrameRail"] = frame_rail
-        if guide == "square-front" and "B2" in kept and "A2" in kept:
-            # B2 also helps resolve the guide and C2 upstream. Its final welt
-            # geometry describes only the displayed tape.
+        if guide == "square-front" and sloped_guide is None and "B2" in kept and "A2" in kept:
+            # Straight-rail welt refinement applies to flat square arms, not curved sloped arms.
             welt = refine_named_square_b2(rgb, kept["B2"], kept["A2"], detections)
             if welt is None:
                 del kept["B2"]
@@ -1870,6 +1888,27 @@ def review_fit(rgb, result, detections=(), vector_faces=None, cushion_members=No
                     fit_evidence["unresolvedA3"] = contradiction
             else:
                 kept["A3"] = registered
+        if guide == "square-front":
+            if sloped_guide == "sloped-front-sb":
+                # CS3B-SLA-SB/front.svg: C2 = front arm cap width, C3 = front arm outer height.
+                remapped = {}
+                for key, line in kept.items():
+                    new_label = {"C1": "C2", "C2": "C3"}.get(key, key)
+                    remapped[new_label] = dict(line, label=new_label)
+                kept = remapped
+                guide = "sloped-front-sb"
+            elif sloped_guide == "sloped-front-hb":
+                # CS3B-SLA-HB/front.svg: C1 = front arm cap width, C3 = front arm outer height.
+                remapped = {}
+                for key, line in kept.items():
+                    new_label = "C3" if key == "C2" else key
+                    remapped[new_label] = dict(line, label=new_label)
+                kept = remapped
+                guide = "sloped-front-hb"
+            elif "C3" not in kept:
+                # Reserve the projecting-extension square-front SVG for photos with a
+                # visually supported projecting deck step (C3). Default to flush front.
+                guide = "square-front-flush"
         routes = list(kept.values())
         missing = [label for label in GUIDES[guide][1].split() if label not in kept]
     if (guide == "rolled-front" and attached is not None and confirmed_waist is None
