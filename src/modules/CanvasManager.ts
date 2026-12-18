@@ -6,6 +6,7 @@
 import { installCalloutRendering } from './tools/boxed-note';
 import { FabricControls } from './utils/FabricControls.js';
 import { PathUtils } from './utils/PathUtils.js';
+import { smoothAnnotation } from './utils/smoothAnnotations';
 import { fitViewportToWorldRect, normalizeViewportRecord } from './utils/viewportRestore.ts';
 import { resolveCaptureFrameSizeReference } from './utils/captureFrameModel.ts';
 import { watchFontLoads } from './utils/fabricFontSync.ts';
@@ -236,6 +237,7 @@ export class CanvasManager {
 
     this.fabricCanvas.on('object:added', (evt: FabricIEvent) => {
       const obj = evt?.target;
+      smoothAnnotation(obj);
       if (obj && obj.perPixelTargetFind) {
         obj.perPixelTargetFind = false;
       }

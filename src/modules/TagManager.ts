@@ -5,8 +5,43 @@
 // Creates draggable, resizable tag objects that connect to strokes
 import { StrokeMetadataManager } from './StrokeMetadataManager.js';
 import { PathUtils } from './utils/PathUtils.js';
+import { smoothAnnotation } from './utils/smoothAnnotations';
 import { measurementTagShape } from './measurement-assistant/tag-presentation';
 import { getNextTagValue } from './ui/next-tag-control.js';
+
+// Use a radial coverage ramp instead of relying on the browser's path
+// tessellation for small circles. Keep the transition in device pixels.
+function paintTagCircle(ctx: CanvasRenderingContext2D, badge: fabric.Rect) {
+  const { a, b } = ctx.getTransform();
+  const scale = Math.hypot(a, b);
+  const radius = badge.width / 2;
+  if (!scale || radius * scale < 2) return false;
+
+  const halfStroke = badge.strokeWidth / 2;
+  const feather = 0.85 / scale;
+  const transition = halfStroke ? Math.min(feather, halfStroke) : feather;
+  const outer = radius + halfStroke;
+  const extent = outer + feather;
+  const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, extent);
+  const fill = badge.fill || 'transparent';
+  const border = halfStroke ? badge.stroke : fill;
+  const transparent = new fabric.Color(border).setAlpha(0).toRgba();
+  if (halfStroke) {
+    const inner = radius - halfStroke;
+    gradient.addColorStop(
+      Math.max(0, inner - transition) / extent,
+      fill === 'transparent' ? transparent : fill
+    );
+    gradient.addColorStop(Math.max(0, inner + transition) / extent, border);
+  }
+  gradient.addColorStop((outer - transition) / extent, border);
+  gradient.addColorStop(1, transparent);
+  ctx.save();
+  ctx.fillStyle = gradient;
+  ctx.fillRect(-extent, -extent, extent * 2, extent * 2);
+  ctx.restore();
+  return true;
+}
 
 export class TagManager {
   constructor(canvasManager, metadataManager) {
@@ -853,6 +888,7 @@ export class TagManager {
       });
     }
     tagText.styles = {};
+    smoothAnnotation(tagText);
 
     // Allow editing tag text (double-click to edit)
     tagText.on('editing:entered', () => {
@@ -956,9 +992,24 @@ export class TagManager {
       selectable: false,
       evented: true,
       excludeFromExport: true, // Don't save tag backgrounds to canvas JSON
+      objectCaching: false,
       isTagBackground: true,
       isFrostedTagBackground: resolvedStyle.backgroundStyle === 'frosted',
     });
+
+    // Keep the Rect for layout and transitions to measured labels, but use
+    // a continuous arc instead of four rounded corners for circular badges.
+    const renderRect = background._render;
+    background._render = function (ctx, noTransform) {
+      if (this.width !== this.height || this.rx !== this.width / 2) {
+        return renderRect.call(this, ctx, noTransform);
+      }
+      if (paintTagCircle(ctx, this)) return;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.rx, 0, Math.PI * 2);
+      ctx.closePath();
+      this._renderPaintInOrder(ctx);
+    };
 
     // Frosted-glass effect: override the background rect's render to blur the
     // canvas content behind the tag before drawing the semi-opaque fill on top.
@@ -1027,7 +1078,6 @@ export class TagManager {
         originalRectRender.call(this, ctx, noTransform);
         this.fill = savedFill;
       };
-      background.objectCaching = false;
     }
 
     // Update text color based on background style
@@ -1056,9 +1106,9 @@ export class TagManager {
       hoverCursor: 'move',
       perPixelTargetFind: false,
       excludeFromExport: true, // Don't serialize tags - they're recreated from stroke metadata
-      // Frosted-glass tags sample the live canvas behind them on every render
-      // frame, so the group cache must be disabled or the blur stays frozen.
-      objectCaching: resolvedStyle.backgroundStyle === 'frosted' ? false : true,
+      // Rasterize both children at the final zoom and pixel position. A cached
+      // bitmap resamples the thin outline and freezes frosted backgrounds.
+      objectCaching: false,
       // Custom properties
       isTag: true,
       isTagGroup: true, // Mark as a tag group for filtering
@@ -1438,7 +1488,6 @@ export class TagManager {
       tagObj?.resolvedTagStyle ||
       this.getResolvedTagStyle(strokeLabel, tagObj?.scopedLabel || tagObj?.imageLabel, strokeObj);
     const strokeWidth = resolvedStyle.connectorWidth;
-    const snap = (value: number) => Math.round(value || 0);
     const scopedLabel =
       tagObj?.scopedLabel ||
       tagObj?.imageLabel ||
@@ -1450,10 +1499,6 @@ export class TagManager {
         ? scopedLabel.split('::tab:')[0]
         : scopedLabel;
     return new fabric.Line([x1, y1, x2, y2], {
-      x1: snap(x1),
-      y1: snap(y1),
-      x2: snap(x2),
-      y2: snap(y2),
       stroke: this.getConnectorStrokeColor(strokeObj, tagObj),
       strokeWidth,
       strokeDashArray: resolvedStyle.connectorDash,
@@ -1509,6 +1554,18 @@ export class TagManager {
     if (style.connectorAvoidsTag === false) return center;
 
     try {
+      // Start the first dash on the painted rim. Intersect in the background's
+      // local coordinates so scaling and rotation don't distort the anchor.
+      const bg = tagObj.getObjects?.().find(child => child.isTagBackground);
+      if (bg && bg.width === bg.height && bg.rx === bg.width / 2) {
+        const matrix = bg.calcTransformMatrix();
+        const local = fabric.util.transformPoint(targetPoint, fabric.util.invertTransform(matrix));
+        const distance = Math.hypot(local.x, local.y);
+        if (distance <= bg.rx) return targetPoint;
+        const ratio = bg.rx / distance;
+        return fabric.util.transformPoint({ x: local.x * ratio, y: local.y * ratio }, matrix);
+      }
+
       const bounds =
         typeof tagObj.getBoundingRect === 'function' ? tagObj.getBoundingRect(true, true) : null;
       if (!bounds || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height)) {

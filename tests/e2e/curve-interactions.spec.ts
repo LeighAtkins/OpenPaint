@@ -214,3 +214,94 @@ test.describe('curved-line interactions', () => {
     expect(result.lineCount).toBe(0);
   });
 });
+
+test('curves and text retain antialiased edges at fractional zoom', async ({ appPage: page }) => {
+  const result = await page.evaluate(() => {
+    const canvas = window.app!.canvasManager.fabricCanvas;
+    const curve = new fabric.Path('M 20 105 C 80 5 160 120 300 25', {
+      fill: '',
+      stroke: '#1856bc',
+      strokeWidth: 2,
+    });
+    const text = new fabric.IText('Front height 21.5"', {
+      left: 40,
+      top: 9,
+      fontFamily: 'Arial',
+      fontSize: 19,
+    });
+    const el = document.createElement('canvas');
+    el.width = 330;
+    el.height = 120;
+    const ctx = el.getContext('2d')!;
+    const initial = [curve.left, curve.top, text.left, text.top];
+    canvas.add(curve, text);
+    // Render the fixture independently of the editor viewport's culling.
+    canvas.skipOffscreen = false;
+    const coverage = [curve, text].map(object => {
+      ctx.resetTransform();
+      ctx.clearRect(0, 0, el.width, el.height);
+      ctx.setTransform(0.95, 0, 0, 0.95, 8.4, 3.7);
+      object.render(ctx);
+      const pixels = ctx.getImageData(0, 0, el.width, el.height).data;
+      const levels = new Set<number>();
+      for (let i = 3; i < pixels.length; i += 4) levels.add(pixels[i]);
+      return levels.size;
+    });
+    return { initial, final: [curve.left, curve.top, text.left, text.top], coverage };
+  });
+  expect(result.final).toEqual(result.initial);
+  for (const levels of result.coverage) expect(levels).toBeGreaterThan(64);
+});
+
+test('smoothed notes remain editable after leaving text mode', async ({ appPage: page }) => {
+  await uploadTestImage(page);
+  const { b } = await framePoints(page);
+  await selectTool(page, 'text');
+  await page.mouse.click(b.x, b.y);
+  const editing = () =>
+    page.evaluate(() => window.app!.canvasManager.fabricCanvas.getActiveObject()?.isEditing);
+  await expect.poll(editing).toBe(true);
+  await page.keyboard.type('Front height');
+  await page.keyboard.press('Enter');
+  await expect.poll(editing).not.toBe(true);
+  await selectTool(page, 'text');
+  await page.mouse.dblclick(b.x + 16, b.y + 10);
+  await expect.poll(editing).toBe(true);
+  await page.keyboard.type('Back');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window
+          .app!.canvasManager.fabricCanvas.getObjects()
+          .filter(o => o.type === 'i-text')
+          .map(o => o.text)
+      )
+    )
+    .toContain('Back height');
+});
+
+test('diagonal connector starts on the circular tag after dragging', async ({ appPage: page }) => {
+  await uploadTestImage(page);
+  await selectTool(page, 'curve');
+  await drawCurve(page);
+  const distances = await page.evaluate(() => {
+    const app = window.app!;
+    const tag = app.canvasManager.fabricCanvas.getObjects().find(o => o.isTagGroup) as any;
+    const bg = tag.getObjects().find(o => o.isTagBackground);
+    const center = tag.getCenterPoint();
+    return [
+      [110, 110],
+      [-120, 85],
+      [85, -100],
+    ].map(([dx, dy]) => {
+      tag.set({ left: center.x + dx, top: center.y + dy });
+      tag.setCoords();
+      tag.fire('moving');
+      const connector = tag.connectorLine;
+      const [a, b, , , x, y] = bg.calcTransformMatrix();
+      return Math.hypot(connector.x1 - x, connector.y1 - y) - bg.rx * Math.hypot(a, b);
+    });
+  });
+  for (const distance of distances) expect(Math.abs(distance)).toBeLessThan(0.01);
+});

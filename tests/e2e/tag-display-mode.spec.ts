@@ -130,7 +130,8 @@ test.describe('Three-state tag display', () => {
     await drawLine(page, 150, 220, 520, 220);
     await page.waitForFunction(() => Boolean(window.app?.tagManager));
 
-    await page.locator('#elementsAppearance > summary').click();
+    await page.locator('#lineStylePopoverBtn').click();
+    await page.locator('#styleTagDisclosure > summary').click();
     const backgroundButton = page.locator('#labelBackgroundToggleBtn');
     for (let index = 0; index < 5; index += 1) {
       await backgroundButton.click();
@@ -163,4 +164,46 @@ test.describe('Three-state tag display', () => {
     await expect(measurement).not.toHaveClass(/empty-measurement/);
     await expect(measurement).toHaveAttribute('contenteditable', 'true');
   });
+});
+
+test('circular labels draw directly at fractional zoom', async ({ appPage: page }) => {
+  await uploadTestImage(page, 900, 600, '#dbeafe');
+  await selectTool(page, 'line');
+  await drawLine(page, 150, 220, 520, 220);
+  await expect.poll(() => readTagState(page)).toMatchObject({ text: 'A1' });
+  const result = await page.evaluate(() => {
+    const tag = window
+      .app!.canvasManager.fabricCanvas.getObjects()
+      .find((o: any) => o.isTagGroup && o.strokeLabel === 'A1') as any;
+    const bg = tag.getObjects().find((o: any) => o.isTagBackground);
+    const el = document.createElement('canvas');
+    el.width = 300;
+    el.height = 100;
+    const ctx = el.getContext('2d')!;
+    const center = tag.getCenterPoint();
+    for (const [index, zoom] of [0.77, 1, 1.47].entries()) {
+      ctx.setTransform(
+        zoom,
+        0,
+        0,
+        zoom,
+        index * 100 + 50.35 - center.x * zoom,
+        50.45 - center.y * zoom
+      );
+      tag.render(ctx);
+    }
+    return {
+      circle: bg.rx === bg.width / 2,
+      cached: [tag, ...tag.getObjects()].some(o => o.shouldCache()),
+      softenedEdges: [0, 100, 200].map(x => {
+        const pixels = ctx.getImageData(x, 0, 100, 100).data;
+        const coverage = new Set<number>();
+        for (let i = 3; i < pixels.length; i += 4) coverage.add(pixels[i]);
+        return coverage.size > 32;
+      }),
+    };
+  });
+  expect(result.circle).toBe(true);
+  expect(result.cached).toBe(false);
+  expect(result.softenedEdges).toEqual([true, true, true]);
 });
