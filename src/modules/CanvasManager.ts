@@ -2474,8 +2474,23 @@ export class CanvasManager {
       viewportTransform ||
       ([...(this.fabricCanvas.viewportTransform || [1, 0, 0, 1, 0, 0])] as ViewportTransform);
 
-    this.fabricCanvas.setWidth(targetWidth);
-    this.fabricCanvas.setHeight(targetHeight);
+    // Writing even an unchanged canvas dimension clears its pixels. Split view
+    // resyncs on tab return, so only reset buffers that actually need resizing.
+    const canvas = this.fabricCanvas;
+    const scale = canvas.getRetinaScaling?.() ?? 1;
+    const buffers = [canvas.lowerCanvasEl, canvas.upperCanvasEl];
+    if (
+      canvas.width !== targetWidth ||
+      buffers.some(el => el && el.width !== Math.trunc(targetWidth * scale))
+    ) {
+      canvas.setWidth(targetWidth);
+    }
+    if (
+      canvas.height !== targetHeight ||
+      buffers.some(el => el && el.height !== Math.trunc(targetHeight * scale))
+    ) {
+      canvas.setHeight(targetHeight);
+    }
     this.fabricCanvas.setViewportTransform(preservedViewport);
     this.normalizeFabricWrapperElement(targetWidth, targetHeight);
 

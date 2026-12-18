@@ -203,8 +203,10 @@ test.describe('Mini-stepper image selection sync', () => {
     for (const view of [views[1], views[0]]) {
       await page.evaluate(label => window.app!.projectManager.switchView(label), view);
       await expect(size).toHaveText(expected);
-      const renderedSize = await page.evaluate(label =>
-        window.app!.tagManager.getResolvedTagStyle('A', label, {}).tagSize, view);
+      const renderedSize = await page.evaluate(
+        label => window.app!.tagManager.getResolvedTagStyle('A', label, {}).tagSize,
+        view
+      );
       expect(renderedSize).toBe(Number(expected));
     }
     await page.reload();
@@ -857,4 +859,29 @@ test.describe('Complex multi-frame drift guards', () => {
     await expect(page.locator('#canvasCloudSaveBtn')).toContainText('Cloud Save');
     await expect(page.locator('#canvasMyProjectsBtn')).toContainText('My Projects');
   });
+});
+
+test('returning to an unchanged tab preserves the painted canvas', async ({ appPage: page }) => {
+  const labels = await loadMultiImageProject(page);
+  await page.evaluate(id => window.app!.projectManager.switchView(id), labels[2]);
+  for (const split of [false, true]) {
+    if (split) await page.evaluate(() => window.setGuideSplitEnabled(true));
+    await page.waitForTimeout(1300);
+    const result = await page.evaluate(async () => {
+      const canvas = window.app!.canvasManager.fabricCanvas.lowerCanvasEl;
+      const context = canvas.getContext('2d')!;
+      const sample = () => context.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3];
+      const samples = [sample()];
+      const observer = new MutationObserver(() => samples.push(sample()));
+      observer.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Reflect.deleteProperty(document, 'hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise(resolve => setTimeout(resolve, 350));
+      observer.disconnect();
+      return samples;
+    });
+    expect(result, split ? 'split view' : 'regular view').toEqual([255]);
+  }
 });
