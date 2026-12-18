@@ -173,27 +173,10 @@ export class App {
     return localStorage.getItem('openpaint.toolbarColor') || '#3b82f6';
   }
 
-  setToolbarColor(
-    color: string,
-    options: { save?: boolean; updateSelection?: boolean } = {}
-  ): void {
-    const normalized = (color || '').trim();
-    if (!normalized) return;
+  private displayToolbarColor(normalized: string): void {
     const colorPicker = document.getElementById('colorPicker') as HTMLInputElement | null;
     if (colorPicker) {
       colorPicker.value = normalized;
-    }
-
-    this.toolManager?.updateSettings?.({ color: normalized });
-    if (options.updateSelection !== false) {
-      this.tagManager?.setStrokeColor?.(normalized);
-
-      if (this.toolManager?.tools?.shape) {
-        this.toolManager.tools.shape.setFillStyle('no-fill');
-      }
-
-      this.updateSelectedStrokes?.('color', normalized);
-      this.updateSelectedTextAndShapes?.({ color: normalized });
     }
 
     document.querySelectorAll<HTMLElement>('[data-color]').forEach(button => {
@@ -207,6 +190,26 @@ export class App {
     const brushSize = document.getElementById('brushSize');
     if (brushSize) {
       brushSize.style.setProperty('--accent', normalized);
+    }
+  }
+
+  setToolbarColor(
+    color: string,
+    options: { save?: boolean; updateSelection?: boolean } = {}
+  ): void {
+    const normalized = (color || '').trim();
+    if (!normalized) return;
+    this.displayToolbarColor(normalized);
+    this.toolManager?.updateSettings?.({ color: normalized });
+    if (options.updateSelection !== false) {
+      this.tagManager?.setStrokeColor?.(normalized);
+
+      if (this.toolManager?.tools?.shape) {
+        this.toolManager.tools.shape.setFillStyle('no-fill');
+      }
+
+      this.updateSelectedStrokes?.('color', normalized);
+      this.updateSelectedTextAndShapes?.({ color: normalized });
     }
 
     if (options.save !== false) {
@@ -2280,7 +2283,15 @@ export class App {
       });
     });
 
+    let showingTextColor = false;
     window.addEventListener('toolchange', () => {
+      const isText = this.toolManager.activeToolName === 'text';
+      if (isText || showingTextColor) {
+        this.displayToolbarColor(
+          isText ? this.toolManager.tools.text.textColor : this.toolManager.currentSettings.color
+        );
+      }
+      showingTextColor = isText;
       updateDrawingModeState();
       updateShapeAvailability();
       if (this.toolManager.tools.shape) {

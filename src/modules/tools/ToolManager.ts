@@ -163,7 +163,7 @@ export class ToolManager {
     if (isAlreadyActive) {
       // Avoid duplicate activate() calls when the same tool is selected again.
       // Some tools register canvas/document listeners in activate(), which would otherwise stack.
-      this.updateSettings(this.currentSettings);
+      this.applyToolDefaults();
       console.log(`Tool selected: ${toolName}`);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('toolchange', { detail: { tool: toolName } }));
@@ -179,11 +179,23 @@ export class ToolManager {
     this.activeToolName = toolName;
     tool.activate();
     // Apply current settings to new tool
-    this.updateSettings(this.currentSettings);
+    this.applyToolDefaults();
     console.log(`Tool selected: ${toolName}`);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('toolchange', { detail: { tool: toolName } }));
     }
+  }
+
+  private applyToolDefaults() {
+    if (this.activeToolName === 'text') {
+      // Do not call setColor here: it also recolours the selected note.
+      this.tools.text.textColor = '#000000';
+      const { fontFamily, fontSize } = this.currentSettings;
+      if (fontFamily) this.tools.text.setFontFamily(fontFamily);
+      if (fontSize) this.tools.text.setFontSize(fontSize);
+      return;
+    }
+    this.updateSettings(this.currentSettings);
   }
 
   // Helper to update current tool settings

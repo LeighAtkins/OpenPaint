@@ -305,3 +305,33 @@ test('diagonal connector starts on the circular tag after dragging', async ({ ap
   });
   for (const distance of distances) expect(Math.abs(distance)).toBeLessThan(0.01);
 });
+
+test('Text starts black without replacing the drawing colour or recolouring existing notes', async ({
+  appPage: page,
+}) => {
+  await uploadTestImage(page);
+  const { b } = await framePoints(page);
+  await page.evaluate(() => window.app!.setToolbarColor('#ef4444'));
+  await selectTool(page, 'text');
+  await expect(page.locator('#colorPicker')).toHaveValue('#000000');
+  await page.mouse.click(b.x, b.y);
+  await page.waitForFunction(
+    () => window.app!.canvasManager.fabricCanvas.getActiveObject()?.isEditing
+  );
+  await page.keyboard.type('Note');
+  const fill = () =>
+    page.evaluate(
+      () => window.app!.canvasManager.fabricCanvas.getObjects().find(o => o.type === 'i-text')?.fill
+    );
+  expect(await fill()).toBe('#000000');
+  await page.keyboard.press('Enter');
+  await selectTool(page, 'line');
+  await expect(page.locator('#colorPicker')).toHaveValue('#ef4444');
+  await selectTool(page, 'text');
+  await page.mouse.click(b.x + 10, b.y + 10);
+  await page.evaluate(() => window.app!.setToolbarColor('#008800'));
+  expect(await fill()).toBe('#008800');
+  await selectTool(page, 'text');
+  await expect(page.locator('#colorPicker')).toHaveValue('#000000');
+  expect(await fill()).toBe('#008800');
+});
