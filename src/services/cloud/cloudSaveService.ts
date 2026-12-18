@@ -163,6 +163,26 @@ class CloudSaveService {
     return { data, error: null, status: response.status };
   }
 
+  // An isolated instance starts with no update target and never changes the
+  // project selected by the live editor, including during verification.
+  async saveCopy(
+    name: string,
+    source: Record<string, any>
+  ): Promise<Result<CloudProject, AppError>> {
+    const title = name.trim();
+    if (!title || title === source.projectName || title === source.name)
+      return Result.err(
+        new AppError(ErrorCode.VALIDATION_ERROR, 'Give the copy a different name.')
+      );
+    const projectData = structuredClone(source);
+    delete projectData.id;
+    delete projectData.cloudProjectId;
+    projectData.name = projectData.projectName = title;
+    projectData.createdAt = new Date().toISOString();
+    for (const overlay of projectData.mosOverlays?.overlays ?? []) delete overlay.supabaseId;
+    return new CloudSaveService().saveProject({ name: title, projectData });
+  }
+
   async saveProject(options: SaveProjectOptions): Promise<Result<CloudProject, AppError>> {
     const { name, projectData, currentProjectId } = options;
 
